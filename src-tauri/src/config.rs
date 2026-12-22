@@ -5,11 +5,14 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager};
 
-const API_DOMAIN_1: &str = "www.cdnzack.cc";
-const API_DOMAIN_2: &str = "www.cdnhth.cc";
+// API 线路域名（2026-12-22 实测签名请求 /week 均返回 code 200）。
+// 旧线路5 www.cdn-mspjmapiproxy.xyz 已失效并被第三方跳转页接管，切勿再用；
+// 已选线路5 的用户升级后会自动映射到新的线路5域名，无需手动改配置。
+const API_DOMAIN_1: &str = "www.cdnbtd.cc";
+const API_DOMAIN_2: &str = "www.cdnutc.cc";
 const API_DOMAIN_3: &str = "www.cdnhth.net";
 const API_DOMAIN_4: &str = "www.cdnbea.net";
-const API_DOMAIN_5: &str = "www.cdn-mspjmapiproxy.xyz";
+const API_DOMAIN_5: &str = "www.cdngwc.net";
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
