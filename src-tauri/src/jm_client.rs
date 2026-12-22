@@ -193,9 +193,9 @@ impl JmClient {
         // 解密data字段
         let data = decrypt_data(ts, data)?;
         // 尝试将解密后的data字段解析为GetUserProfileRespData
-        let mut user_profile = serde_json::from_str::<GetUserProfileRespData>(&data).wrap_err(
-            format!("将解密后的data字段解析为GetUserProfileRespData失败: {data}"),
-        )?;
+        // 注意：解密后的 data 含 jwttoken 等敏感信息，错误信息里绝不能带原文
+        let mut user_profile = serde_json::from_str::<GetUserProfileRespData>(&data)
+            .wrap_err("将解密后的data字段解析为GetUserProfileRespData失败")?;
         user_profile.photo = format!("https://{IMAGE_DOMAIN}/media/users/{}", user_profile.photo);
 
         Ok(user_profile)
@@ -233,9 +233,9 @@ impl JmClient {
         // 解密data字段
         let data = decrypt_data(ts, data)?;
         // 尝试将解密后的data字段解析为GetUserProfileRespData
-        let mut user_profile = serde_json::from_str::<GetUserProfileRespData>(&data).wrap_err(
-            format!("将解密后的data字段解析为GetUserProfileRespData失败: {data}"),
-        )?;
+        // 注意：解密后的 data 含 jwttoken 等敏感信息，错误信息里绝不能带原文
+        let mut user_profile = serde_json::from_str::<GetUserProfileRespData>(&data)
+            .wrap_err("将解密后的data字段解析为GetUserProfileRespData失败")?;
         user_profile.photo = format!("https://{IMAGE_DOMAIN}/media/users/{}", user_profile.photo);
 
         Ok(user_profile)
