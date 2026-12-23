@@ -109,7 +109,8 @@ async function search(keyword: string, page: number, sort: SearchSort) {
         :comic-category="comicInSearch.category"
         :comic-category-sub="comicInSearch.categorySub"
         :comic-downloaded="comicInSearch.isDownloaded"
-        :comic-download-dir="comicInSearch.comicDownloadDir" />
+        :comic-download-dir="comicInSearch.comicDownloadDir"
+        :comic-favorite="comicInSearch.isFavorite" />
     </div>
 
     <n-pagination

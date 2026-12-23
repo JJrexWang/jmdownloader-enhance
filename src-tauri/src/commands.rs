@@ -22,7 +22,7 @@ use crate::config::Config;
 use crate::errors::{CommandError, CommandResult};
 use crate::events::{DownloadAllFavoritesEvent, UpdateDownloadedComicsEvent};
 use crate::extensions::{AppHandleExt, EyreReportToMessage, WalkDirEntryExt};
-use crate::responses::{GetUserProfileRespData, GetWeeklyInfoRespData};
+use crate::responses::{GetUserProfileRespData, GetWeeklyInfoRespData, ToggleFavoriteRespData};
 use crate::types::{
     ChapterInfo, Comic, ComicInFavorite, ComicInSearch, ComicInWeekly, FavoriteSort,
     GetFavoriteResult, GetWeeklyResult, LogMetadata, SearchResultVariant, SearchSort,
@@ -605,6 +605,22 @@ pub async fn sync_favorite_folder(app: AppHandle) -> CommandResult<()> {
     }
 
     Ok(())
+}
+
+/// 收藏/取消收藏一本漫画，返回服务端实际执行的操作（add=已收藏，remove=已取消）。
+/// 未登录时 jm_client 会报错，前端负责把错误提示给用户。
+#[tauri::command(async)]
+#[specta::specta]
+#[instrument(level = "error", skip_all, fields(aid = aid))]
+pub async fn toggle_favorite_comic(
+    app: AppHandle,
+    aid: i64,
+) -> CommandResult<ToggleFavoriteRespData> {
+    let jm_client = app.get_jm_client();
+    jm_client
+        .toggle_favorite_comic(aid)
+        .await
+        .map_err(|err| CommandError::from("收藏/取消收藏失败", err))
 }
 
 #[allow(clippy::needless_pass_by_value)]

@@ -61,6 +61,7 @@ pub fn run() {
             update_downloaded_comics,
             show_path_in_file_manager,
             sync_favorite_folder,
+            toggle_favorite_comic,
             get_downloaded_comics,
             export_cbz,
             export_pdf,
