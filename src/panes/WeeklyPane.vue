@@ -77,7 +77,8 @@ async function getWeekly() {
             :comic-category="comicInWeekly.category"
             :comic-category-sub="comicInWeekly.category_sub"
             :comic-downloaded="comicInWeekly.is_downloaded"
-            :comic-download-dir="comicInWeekly.comic_download_dir" />
+            :comic-download-dir="comicInWeekly.comic_download_dir"
+            :comic-favorite="comicInWeekly.is_favorite" />
         </div>
       </n-tab-pane>
     </n-tabs>

@@ -104,6 +104,7 @@ async fn main() -> eyre::Result<()> {
         .route("/logs/size", get(get_logs_dir_size))
         .route("/downloaded-comics", get(get_downloaded_comics))
         .route("/sync-favorite", post(sync_favorite))
+        .route("/toggle-favorite", post(toggle_favorite))
         .route("/sync-comic", post(sync_comic))
         .route("/sync-comic-in-favorite", post(sync_comic_in_favorite))
         .route("/sync-comic-in-search", post(sync_comic_in_search))
@@ -653,6 +654,27 @@ async fn sync_favorite(
         ));
     }
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct ToggleFavoriteBody {
+    aid: i64,
+}
+
+/// POST /toggle-favorite (body: { aid }) -> ToggleFavoriteRespData
+/// 收藏/取消收藏一本漫画，跟桌面端 `toggleFavoriteComic` 等价；
+/// 响应 type 字段为 "add"(已收藏) 或 "remove"(已取消)，未登录会报错。
+async fn toggle_favorite(
+    State(state): State<SharedState>,
+    Json(body): Json<ToggleFavoriteBody>,
+) -> Result<impl IntoResponse, ApiError> {
+    let ctx = state.as_ref().as_ref();
+    let resp = ctx
+        .jm_client()
+        .toggle_favorite_comic(body.aid)
+        .await
+        .map_err(|err| to_api_error("收藏/取消收藏失败", err))?;
+    Ok(Json(resp))
 }
 
 /// POST /sync-comic (body: Comic) -> Comic

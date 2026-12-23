@@ -150,6 +150,14 @@ async syncFavoriteFolder() : Promise<Result<null, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async toggleFavoriteComic(aid: number) : Promise<Result<ToggleFavoriteRespData, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("toggle_favorite_comic", { aid }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getDownloadedComics() : Promise<Comic[]> {
     return await TAURI_INVOKE("get_downloaded_comics");
 },
@@ -347,6 +355,8 @@ export type RelatedListRespData = { id: string; author: string; name: string; im
 export type SearchResult = { searchQuery: string; total: number; content: ComicInSearch[] }
 export type SearchResultVariant = { SearchResult: SearchResult } | { Comic: Comic }
 export type SearchSort = "Latest" | "View" | "Picture" | "Like"
+export type ToggleFavoriteRespData = { status: string; msg: string; type: ToggleType }
+export type ToggleType = "add" | "remove"
 export type UpdateDownloadedComicsEvent = { event: "GetComicStart"; data: { total: number } } | { event: "GetComicProgress"; data: { current: number; total: number; currentComicTitle: string } } | { event: "CreateDownloadTasksStart"; data: { comicId: number; comicTitle: string; current: number; total: number } } | { event: "CreateDownloadTaskProgress"; data: { comicId: number; current: number } } | { event: "CreateDownloadTasksEnd"; data: { comicId: number } } | { event: "FailedComic"; data: { comicId: number; comicTitle: string } } | { event: "GetComicEnd" }
 export type WeeklyType = { id: string; title: string }
 

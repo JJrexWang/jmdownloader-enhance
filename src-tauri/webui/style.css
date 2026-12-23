@@ -146,6 +146,8 @@ input:focus, select:focus { outline: 2px solid var(--primary); outline-offset: -
   border-radius: 3px; margin-right: 4px;
 }
 .badge.downloaded { background: var(--success); color: #fff; }
+.badge.favorite { background: #e11d48; color: #fff; }
+#detail-favorite.favorited { color: #e11d48; border-color: #e11d48; }
 .badge.downloading { background: var(--warning); color: #000; }
 
 /* ===================== 分页 ===================== */

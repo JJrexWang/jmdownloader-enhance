@@ -113,7 +113,8 @@ async function syncFavoriteFolder() {
         :comic-category="comicInFavorite.category"
         :comic-category-sub="comicInFavorite.categorySub"
         :comic-downloaded="comicInFavorite.isDownloaded"
-        :comic-download-dir="comicInFavorite.comicDownloadDir" />
+        :comic-download-dir="comicInFavorite.comicDownloadDir"
+        :comic-favorite="true" />
     </div>
 
     <n-pagination

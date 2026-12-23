@@ -171,6 +171,9 @@ function renderComicCard(c, comicId) {
   const cover = buildCoverUrl(c, comicId);
   const isDownloaded = c.is_downloaded ?? c.isDownloaded;
   const isDownloading = c.is_downloading ?? c.isDownloading;
+  // 搜索返回 isFavorite(camelCase),每周必看返回 is_favorite;收藏夹列表无此字段,
+  // 由 renderFavResults 传 isFavorite=true 兜底
+  const isFavorite = c.is_favorite ?? c.isFavorite;
   return el('div', { class: 'card' },
     el('div', { class: 'cover' },
       cover ? el('img', { src: cover, loading: 'lazy', referrerpolicy: 'no-referrer',
@@ -182,6 +185,7 @@ function renderComicCard(c, comicId) {
       el('div', { class: 'meta' },
         author ? [el('span', {}, author), ' · '] : [],
         isDownloaded ? el('span', { class: 'badge downloaded' }, '已下') : null,
+        isFavorite ? el('span', { class: 'badge favorite', title: '已收藏' }, '❤ 已收藏') : null,
         isDownloading ? el('span', { class: 'badge downloading' }, '下载中') : null,
       ),
     ),
@@ -236,6 +240,7 @@ function renderDetail() {
   const tagsHost = $('#detail-tags');
   tagsHost.innerHTML = '';
   for (const t of (c.tags || [])) tagsHost.appendChild(el('span', { class: 'tag' }, t));
+  renderFavoriteButton();
 
   const list = $('#chapter-list');
   list.innerHTML = '';
@@ -272,6 +277,31 @@ async function withCheckedChapters(fn) {
   try { await fn(ids); toast('已提交', 'success'); }
   catch (err) { toast('失败: ' + err.message, 'error'); }
 }
+// 收藏/取消收藏按钮:状态以详情数据的 is_favorite 为准,点击后按服务端返回的 type 更新
+function renderFavoriteButton() {
+  const c = State.detail.comic;
+  const btn = $('#detail-favorite');
+  if (!c || !btn) return;
+  const fav = !!(c.is_favorite ?? c.isFavorite);
+  btn.textContent = fav ? '❤ 已收藏' : '🤍 收藏';
+  btn.classList.toggle('favorited', fav);
+}
+$('#detail-favorite').addEventListener('click', async () => {
+  const c = State.detail.comic;
+  const btn = $('#detail-favorite');
+  if (!c || btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const resp = await API.post('/toggle-favorite', { aid: Number(c.id) });
+    c.is_favorite = resp.type === 'add';
+    renderFavoriteButton();
+    toast(c.is_favorite ? '已收藏' : '已取消收藏', 'success');
+  } catch (err) {
+    toast('收藏/取消收藏失败: ' + err.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+});
 $('#detail-download-all').addEventListener('click', () => {
   const c = State.detail.comic;
   if (!c) return;
@@ -379,7 +409,8 @@ function renderFavResults() {
   const host = $('#fav-results');
   host.innerHTML = '';
   for (const c of State.fav.comics) {
-    host.appendChild(renderComicCard(c, c.id ?? c.comicId));
+    // 收藏夹里的漫画默认已收藏(列表接口不带 is_favorite 字段)
+    host.appendChild(renderComicCard({ ...c, isFavorite: true }, c.id ?? c.comicId));
   }
   // 翻页条：只有多于 1 页时显示
   const pager = $('#fav-pager');

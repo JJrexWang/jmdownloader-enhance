@@ -2,17 +2,19 @@
 import { ref, watch } from 'vue'
 import { commands } from '../../bindings.ts'
 import { useStore } from '../../store.ts'
-import { PhFolderOpen } from '@phosphor-icons/vue'
+import { PhFolderOpen, PhHeart } from '@phosphor-icons/vue'
 import IconButton from '../../components/IconButton.vue'
 import ChapterDownloadPanel from './components/ChapterDownloadPanel.vue'
 import ChapterExportPanel from './components/ChapterExportPanel.vue'
-import { NEmpty } from 'naive-ui'
+import { NButton, NEmpty, useMessage } from 'naive-ui'
 
 export type ChapterPaneMode = 'download' | 'export'
 
 const store = useStore()
+const message = useMessage()
 
 const chapterPaneMode = ref<ChapterPaneMode>('download')
+const togglingFavorite = ref(false)
 
 watch(
   () => store.pickedComic,
@@ -33,6 +35,26 @@ async function reloadPickedComic() {
   }
 
   store.pickedComic = result.data
+}
+
+async function toggleFavorite() {
+  if (store.pickedComic === undefined || togglingFavorite.value) {
+    return
+  }
+
+  togglingFavorite.value = true
+  try {
+    const result = await commands.toggleFavoriteComic(store.pickedComic.id)
+    if (result.status === 'error') {
+      message.error(`收藏/取消收藏失败：${result.error.message}`)
+      return
+    }
+    // 以服务端实际执行的操作为准更新状态
+    store.pickedComic.is_favorite = result.data.type === 'add'
+    message.success(store.pickedComic.is_favorite ? '已收藏' : '已取消收藏')
+  } finally {
+    togglingFavorite.value = false
+  }
 }
 
 async function showComicDownloadDirInFileManager() {
@@ -73,13 +95,24 @@ async function showComicDownloadDirInFileManager() {
           <span class="font-bold text-lg line-clamp-2">{{ store.pickedComic.name }}</span>
           <span class="text-red">作者：{{ store.pickedComic.author }}</span>
           <span class="text-gray">标签：{{ store.pickedComic.tags }}</span>
-          <IconButton
-            v-if="store.pickedComic.isDownloaded"
-            class="mt-auto mr-auto"
-            title="打开下载目录"
-            @click="showComicDownloadDirInFileManager">
-            <PhFolderOpen :size="24" />
-          </IconButton>
+          <div class="mt-auto flex items-center gap-2">
+            <n-button
+              size="small"
+              :type="store.pickedComic.is_favorite ? 'error' : 'default'"
+              :loading="togglingFavorite"
+              @click="toggleFavorite">
+              <template #icon>
+                <PhHeart :size="16" :weight="store.pickedComic.is_favorite ? 'fill' : 'regular'" />
+              </template>
+              {{ store.pickedComic.is_favorite ? '已收藏' : '收藏' }}
+            </n-button>
+            <IconButton
+              v-if="store.pickedComic.isDownloaded"
+              title="打开下载目录"
+              @click="showComicDownloadDirInFileManager">
+              <PhFolderOpen :size="24" />
+            </IconButton>
+          </div>
         </div>
       </div>
     </template>

@@ -3,7 +3,7 @@ import { NCard } from 'naive-ui'
 import { CategoryRespData, CategorySubRespData, commands } from '../bindings.ts'
 import { useStore } from '../store.ts'
 import IconButton from './IconButton.vue'
-import { PhDownloadSimple, PhFolderOpen } from '@phosphor-icons/vue'
+import { PhDownloadSimple, PhFolderOpen, PhHeart } from '@phosphor-icons/vue'
 
 const store = useStore()
 
@@ -15,6 +15,7 @@ const props = defineProps<{
   comicCategorySub: CategorySubRespData
   comicDownloaded: boolean
   comicDownloadDir: string
+  comicFavorite?: boolean
 }>()
 
 async function pickComic() {
@@ -65,7 +66,10 @@ async function showComicDownloadDirInFileManager() {
           <span class="text-red">作者：{{ comicAuthor }}</span>
           <span class="text-gray">分类：{{ comicCategory.title }} {{ comicCategorySub.title }}</span>
         </div>
-        <div class="flex">
+        <div class="flex items-center">
+          <span v-if="comicFavorite" class="flex items-center text-red" title="已收藏">
+            <PhHeart :size="20" weight="fill" />
+          </span>
           <IconButton v-if="comicDownloaded" title="打开下载目录" @click="showComicDownloadDirInFileManager">
             <PhFolderOpen :size="24" />
           </IconButton>
