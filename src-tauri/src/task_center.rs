@@ -80,9 +80,12 @@ pub struct FailedComicInfo {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInventoryStatus {
-    /// idle | running | done
+    /// idle | running | done | failed
     pub status: String,
+    /// running 时的阶段：scanning（扫本地目录，总数未知）| checking（逐本查新章节）
+    pub phase: String,
     pub total: i64,
+    /// checking 阶段为已处理本数；scanning 阶段为已扫到本数。
     pub current: i64,
     pub current_comic_title: String,
     pub failed: Vec<FailedComicInfo>,
@@ -90,12 +93,15 @@ pub struct UpdateInventoryStatus {
     pub new_tasks_created: i64,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
+    /// status=failed 时的失败原因。
+    pub error: Option<String>,
 }
 
 impl Default for UpdateInventoryStatus {
     fn default() -> Self {
         Self {
             status: "idle".to_string(),
+            phase: String::new(),
             total: 0,
             current: 0,
             current_comic_title: String::new(),
@@ -103,6 +109,7 @@ impl Default for UpdateInventoryStatus {
             new_tasks_created: 0,
             started_at: None,
             finished_at: None,
+            error: None,
         }
     }
 }
@@ -147,17 +154,40 @@ impl TaskCenter {
         }
     }
 
-    pub fn set_update_start(&self, total: i64) {
+    /// 点击「更新库存」后立刻调用：先进入扫描阶段，
+    /// 避免大库扫描的几分钟里任务中心误报「尚未运行」。
+    pub fn set_update_scanning(&self) {
         let mut g = self.inner.lock();
         g.update_inventory = UpdateInventoryStatus {
             status: "running".to_string(),
+            phase: "scanning".to_string(),
+            started_at: Some(now_str()),
+            ..Default::default()
+        };
+    }
+
+    pub fn set_update_scan_progress(&self, scanned: i64) {
+        let mut g = self.inner.lock();
+        let st = &mut g.update_inventory;
+        if st.status == "running" && st.phase == "scanning" {
+            st.current = scanned;
+        }
+    }
+
+    pub fn set_update_start(&self, total: i64) {
+        let mut g = self.inner.lock();
+        let started_at = g.update_inventory.started_at.clone();
+        g.update_inventory = UpdateInventoryStatus {
+            status: "running".to_string(),
+            phase: "checking".to_string(),
             total,
             current: 0,
             current_comic_title: String::new(),
             failed: Vec::new(),
             new_tasks_created: 0,
-            started_at: Some(now_str()),
+            started_at: started_at.or_else(|| Some(now_str())),
             finished_at: None,
+            error: None,
         };
     }
 
@@ -190,7 +220,17 @@ impl TaskCenter {
         let mut g = self.inner.lock();
         let st = &mut g.update_inventory;
         st.status = "done".to_string();
+        st.phase = String::new();
         st.finished_at = Some(now_str());
+    }
+
+    pub fn set_update_failed(&self, error: &str) {
+        let mut g = self.inner.lock();
+        let st = &mut g.update_inventory;
+        st.status = "failed".to_string();
+        st.phase = String::new();
+        st.finished_at = Some(now_str());
+        st.error = Some(error.chars().take(300).collect());
     }
 
     pub fn snapshot_update(&self) -> UpdateInventoryStatus {

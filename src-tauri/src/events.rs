@@ -100,6 +100,14 @@ pub enum DownloadAllFavoritesEvent {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(tag = "event", content = "data")]
 pub enum UpdateDownloadedComicsEvent {
+    /// 开始扫描本地下载目录（大库冷缓存时这一步可能要几分钟，
+    /// 先发事件让前端立刻显示「扫描中」而不是无反馈等待）。
+    ScanStart,
+
+    /// 扫描进度：已扫到的已下载漫画数（总数未知，扫完才知道）。
+    #[serde(rename_all = "camelCase")]
+    ScanProgress { scanned: i64 },
+
     #[serde(rename_all = "camelCase")]
     GetComicStart { total: i64 },
 

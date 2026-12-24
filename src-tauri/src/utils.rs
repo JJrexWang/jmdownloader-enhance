@@ -7,13 +7,8 @@ use std::{
 use eyre::{OptionExt, WrapErr};
 use parking_lot::RwLock;
 use tracing::instrument;
-use walkdir::WalkDir;
 
-use crate::{
-    extensions::WalkDirEntryExt,
-    service::AppContext,
-    types::Comic,
-};
+use crate::{service::AppContext, types::Comic};
 
 pub fn filename_filter(s: &str) -> String {
     s.chars()
@@ -93,30 +88,40 @@ fn build_id_to_dir_map(download_dir: &PathBuf) -> eyre::Result<HashMap<i64, Path
         return Ok(id_to_dir_map);
     }
 
-    for entry in WalkDir::new(download_dir)
-        .into_iter()
-        .filter_map(Result::ok)
-    {
-        let path = entry.path();
-        if !entry.is_comic_metadata() {
+    // 手动栈式遍历 + 剪枝：目录里有「元数据.json」即认定为漫画目录，
+    // 记录后不再深入其章节/图片子目录。旧实现用 WalkDir 递归整个下载树，
+    // 大库（几百本 × 每本几十章 × 每章几十张图）冷缓存时要扫几分钟；
+    // 剪枝后只遍历到漫画目录这一层，分类子目录嵌套仍然支持。
+    let mut stack: Vec<PathBuf> = vec![download_dir.clone()];
+    while let Some(dir) = stack.pop() {
+        let metadata_path = dir.join("元数据.json");
+        if metadata_path.is_file() {
+            let metadata_str = std::fs::read_to_string(&metadata_path)
+                .wrap_err(format!("读取`{}`失败", metadata_path.display()))?;
+            let comic_json: serde_json::Value = serde_json::from_str(&metadata_str).wrap_err(
+                format!(
+                    "将`{}`反序列化为serde_json::Value失败",
+                    metadata_path.display()
+                ),
+            )?;
+            let id = comic_json
+                .get("id")
+                .and_then(serde_json::Value::as_i64)
+                .ok_or_eyre(format!("`{}`没有`id`字段", metadata_path.display()))?;
+
+            id_to_dir_map.entry(id).or_insert(dir);
             continue;
         }
 
-        let metadata_str =
-            std::fs::read_to_string(path).wrap_err(format!("读取`{}`失败", path.display()))?;
-        let comic_json: serde_json::Value = serde_json::from_str(&metadata_str).wrap_err(
-            format!("将`{}`反序列化为serde_json::Value失败", path.display()),
-        )?;
-        let id = comic_json
-            .get("id")
-            .and_then(serde_json::Value::as_i64)
-            .ok_or_eyre(format!("`{}`没有`id`字段", path.display()))?;
-
-        let parent = path
-            .parent()
-            .ok_or_eyre(format!("`{}`没有父目录", path.display()))?;
-
-        id_to_dir_map.entry(id).or_insert(parent.to_path_buf());
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            // file_type 不跟随符号链接，与旧 WalkDir 默认行为一致
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                stack.push(entry.path());
+            }
+        }
     }
     Ok(id_to_dir_map)
 }
@@ -145,4 +150,39 @@ pub async fn get_comic_with_map(
     let comic = Comic::from_comic_resp_data_with_map(ctx, comic_resp_data, id_to_dir_map)?;
 
     Ok(comic)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_metadata(dir: &std::path::Path, id: i64) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("元数据.json"), format!("{{\"id\": {id}}}")).unwrap();
+    }
+
+    #[test]
+    fn build_id_to_dir_map_prunes_comic_dirs_but_supports_nesting() {
+        let root = std::env::temp_dir().join(format!(
+            "jm-index-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+
+        // 顶层漫画 + 其章节子目录里埋一个假漫画（应被剪枝跳过）
+        write_metadata(&root.join("comic-a"), 1);
+        write_metadata(&root.join("comic-a").join("chapter-1"), 999);
+        // 分类子目录嵌套的漫画（应找到）
+        write_metadata(&root.join("category").join("comic-b"), 2);
+        // 无元数据的普通目录
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+
+        let map = build_id_to_dir_map(&root).unwrap();
+        assert_eq!(map.len(), 2);
+        assert_eq!(map.get(&1), Some(&root.join("comic-a")));
+        assert_eq!(map.get(&2), Some(&root.join("category").join("comic-b")));
+        assert!(!map.contains_key(&999));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

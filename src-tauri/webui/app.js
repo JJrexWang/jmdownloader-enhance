@@ -795,7 +795,7 @@ async function startUpdateDownloaded(adjustIntervals) {
   resetUpdateProgress();
   $('#update-progress-title').textContent = '正在更新库存';
   $('#update-progress').classList.remove('hidden');
-  setUpdateProgressLine('准备中…');
+  setUpdateProgressLine('扫描本地库存中…');
   setUpdateProgressChapter('');
   setUpdateProgressFailed('');
 
@@ -843,6 +843,15 @@ function handleUpdateDownloadedEvent(_name, p) {
   const ev = p._event;
   const data = p;  // 字段全部从顶层取
   switch (ev) {
+    case 'ScanStart': {
+      setUpdateProgressLine('扫描本地库存中…');
+      break;
+    }
+    case 'ScanProgress': {
+      const scanned = Number(data.scanned ?? data.Scanned ?? 0);
+      setUpdateProgressLine(`扫描本地库存中：已扫 ${scanned} 本`);
+      break;
+    }
     case 'GetComicStart': {
       State.update.total = Number(data.total ?? data.Total ?? 0);
       setUpdateProgressLine(`获取最新数据中: 共 ${State.update.total} 本`);
@@ -1079,12 +1088,17 @@ function renderTaskCenter(data) {
   const statusEl = $('#tc-update-status');
   const badge = up.status === 'running' ? '<span class="status-badge running">进行中</span>'
     : up.status === 'done' ? '<span class="status-badge done">已完成</span>'
+    : up.status === 'failed' ? '<span class="status-badge failed">失败</span>'
     : '<span class="status-badge idle">空闲</span>';
   let html = `<p>${badge}</p>`;
-  if (up.status === 'running' || up.status === 'done') {
+  if (up.status === 'running' && up.phase === 'scanning') {
+    html += `<p class="muted">扫描本地库存中：已扫 ${up.current || 0} 本（扫完开始逐本查新章节）</p>`;
+    if (up.startedAt) html += `<p class="muted">开始：${escapeHtml(up.startedAt)}</p>`;
+  } else if (up.status === 'running' || up.status === 'done' || up.status === 'failed') {
     html += `<p class="muted">进度：${up.current || 0} / ${up.total || 0} 本`;
     if (up.currentComicTitle) html += `　当前：${escapeHtml(up.currentComicTitle)}`;
     html += `</p>`;
+    if (up.status === 'failed' && up.error) html += `<p class="muted">失败原因：${escapeHtml(up.error)}</p>`;
     html += `<p class="muted">新建下载任务：${up.newTasksCreated || 0} 个　失败跳过：${(up.failed || []).length} 本</p>`;
     if (up.startedAt) html += `<p class="muted">开始：${escapeHtml(up.startedAt)}${up.finishedAt ? `　结束：${escapeHtml(up.finishedAt)}` : ''}</p>`;
   } else {

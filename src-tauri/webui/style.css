@@ -363,6 +363,7 @@ input:focus, select:focus { outline: 2px solid var(--primary); outline-offset: -
 .status-badge.idle { background: #374151; color: #9ca3af; }
 .status-badge.running { background: #1d4ed8; color: #fff; }
 .status-badge.done { background: #065f46; color: #a7f3d0; }
+.status-badge.failed { background: #7f1d1d; color: #fecaca; }
 .progress-wrap { margin-top: 10px; }
 .progress-bar { height: 10px; background: #374151; border-radius: 5px; overflow: hidden; }
 .progress-fill { height: 100%; background: var(--primary); border-radius: 5px; transition: width 0.3s; }

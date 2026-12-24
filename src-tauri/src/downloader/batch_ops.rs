@@ -4,10 +4,12 @@
 //! 跟 `AppHandle` 紧耦合；现在变成 `pub async fn xxx(ctx: &dyn AppContext)`，
 //! HTTP 服务端也能复用同一份业务逻辑。
 
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use eyre::WrapErr;
+use rayon::prelude::*;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
@@ -159,20 +161,34 @@ pub async fn download_all_favorites(ctx: &dyn AppContext) -> eyre::Result<()> {
 #[allow(clippy::cast_possible_wrap)]
 #[tracing::instrument(level = "error", skip_all)]
 pub async fn update_downloaded_comics(ctx: &dyn AppContext) -> eyre::Result<()> {
-    let config = ctx.config();
     let download_manager = ctx.download_manager();
+    // 只取需要的值就放掉 config 读锁，避免整轮更新期间堵住配置写入
+    let interval_sec = ctx.config().update_downloaded_comics_interval_sec;
 
-    let downloaded_comics = get_downloaded_comics(ctx);
+    // 先进入扫描阶段并立刻反馈：大库冷缓存扫描可能要几分钟，
+    // 不能让前端浮窗停在「准备中」、任务中心误报「尚未运行」。
+    task_center().set_update_scanning();
+    let _ = dispatch_event(ctx, UpdateDownloadedComicsEvent::ScanStart);
+    let downloaded_comics = get_downloaded_comics_with_progress(ctx, &|n| {
+        // 每扫到 20 本报一次进度，避免事件刷屏
+        if n % 20 == 0 || n == 1 {
+            task_center().set_update_scan_progress(n);
+            let _ = dispatch_event(ctx, UpdateDownloadedComicsEvent::ScanProgress { scanned: n });
+        }
+    });
     let total = downloaded_comics.len() as i64;
-    let interval_sec = config.update_downloaded_comics_interval_sec;
     let _ = dispatch_event(ctx, UpdateDownloadedComicsEvent::GetComicStart { total });
     // 任务中心持久化：刷新页面后可重新拉取进度
     task_center().set_update_start(total);
 
-    let id_to_dir_map = ctx
-        .downloaded_comics_index()
-        .get_or_build(ctx)
-        .wrap_err("构建已下载漫画索引失败")?;
+    let id_to_dir_map = match ctx.downloaded_comics_index().get_or_build(ctx) {
+        Ok(map) => map,
+        Err(err) => {
+            let err = err.wrap_err("构建已下载漫画索引失败");
+            task_center().set_update_failed(&err.to_message());
+            return Err(err);
+        }
+    };
 
     for (i, downloaded_comic) in downloaded_comics.into_iter().enumerate() {
         let comic_title = downloaded_comic.name.clone();
@@ -257,39 +273,53 @@ pub async fn update_downloaded_comics(ctx: &dyn AppContext) -> eyre::Result<()> 
 /// 从本地下载目录里 walk 出所有已下载的漫画。
 /// HTTP server (`src/bin/server.rs`) 直接复用, 避免重复实现。
 pub fn get_downloaded_comics(ctx: &dyn AppContext) -> Vec<crate::types::Comic> {
-    let config = ctx.config();
-    let download_dir = config.download_dir.clone();
-    let dir_fmt = config.dir_fmt.clone();
-    let mode = config.chinese_normalization;
-    let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(&download_dir) else {
-        return out;
+    get_downloaded_comics_with_progress(ctx, &|_| {})
+}
+
+/// 同 [`get_downloaded_comics`]，但每扫到一本回调一次累计本数，
+/// 供更新库存的扫描阶段报进度。
+pub fn get_downloaded_comics_with_progress(
+    ctx: &dyn AppContext,
+    on_scanned: &(dyn Fn(i64) + Sync),
+) -> Vec<crate::types::Comic> {
+    let (download_dir, dir_fmt, mode) = {
+        let config = ctx.config();
+        (
+            config.download_dir.clone(),
+            config.dir_fmt.clone(),
+            config.chinese_normalization,
+        )
     };
-    for entry in entries.filter_map(Result::ok) {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        // 期望每个目录里有一个「元数据.json」(由 Comic::save_comic_metadata 写入);
-        // 没有就跳过。注：之前这里写「漫画元数据.json」,跟实际落盘的文件名不一致,
-        // 导致本地库存永远扫不到东西。
-        let metadata_path = path.join("元数据.json");
-        if !metadata_path.exists() {
-            continue;
-        }
-        let Ok(content) = std::fs::read_to_string(&metadata_path) else {
-            continue;
-        };
-        let Ok(comic) = serde_json::from_str::<crate::types::Comic>(&content) else {
-            continue;
-        };
-        let mut comic = comic;
-        if let Ok(map) = ctx.downloaded_comics_index().get_or_build(ctx) {
-            let _ = comic.update_fields(&map, &dir_fmt, mode);
-        }
-        out.push(comic);
-    }
-    out
+    let Ok(entries) = std::fs::read_dir(&download_dir) else {
+        return Vec::new();
+    };
+    let paths: Vec<std::path::PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+
+    // 索引只建一次（旧实现每本漫画都调 get_or_build，靠缓存兜底）
+    let id_to_dir_map = ctx.downloaded_comics_index().get_or_build(ctx).ok();
+
+    // 逐本读元数据 + 扫章节目录是纯 IO/解析，大库串行要几分钟，并行处理
+    let scanned = AtomicI64::new(0);
+    paths
+        .par_iter()
+        .filter_map(|path| {
+            // 期望每个目录里有一个「元数据.json」(由 Comic::save_comic_metadata 写入);
+            // 没有就跳过。注：之前这里写「漫画元数据.json」,跟实际落盘的文件名不一致,
+            // 导致本地库存永远扫不到东西。
+            let metadata_path = path.join("元数据.json");
+            let content = std::fs::read_to_string(&metadata_path).ok()?;
+            let mut comic = serde_json::from_str::<crate::types::Comic>(&content).ok()?;
+            if let Some(map) = &id_to_dir_map {
+                let _ = comic.update_fields(map, &dir_fmt, mode);
+            }
+            on_scanned(scanned.fetch_add(1, Ordering::Relaxed) + 1);
+            Some(comic)
+        })
+        .collect()
 }
 
 // 让 DownloadManager 类型被引用（防止 lint 报警）；同时未来可以从这里继续
