@@ -365,7 +365,7 @@ export type SearchResultVariant = { SearchResult: SearchResult } | { Comic: Comi
 export type SearchSort = "Latest" | "View" | "Picture" | "Like"
 export type ToggleFavoriteRespData = { status: string; msg: string; type: ToggleType }
 export type ToggleType = "add" | "remove"
-export type UpdateDownloadedComicsEvent = { event: "GetComicStart"; data: { total: number } } | { event: "GetComicProgress"; data: { current: number; total: number; currentComicTitle: string } } | { event: "CreateDownloadTasksStart"; data: { comicId: number; comicTitle: string; current: number; total: number } } | { event: "CreateDownloadTaskProgress"; data: { comicId: number; current: number } } | { event: "CreateDownloadTasksEnd"; data: { comicId: number } } | { event: "FailedComic"; data: { comicId: number; comicTitle: string } } | { event: "GetComicEnd" }
+export type UpdateDownloadedComicsEvent = { event: "ScanStart" } | { event: "ScanProgress"; data: { scanned: number } } | { event: "GetComicStart"; data: { total: number } } | { event: "GetComicProgress"; data: { current: number; total: number; currentComicTitle: string } } | { event: "CreateDownloadTasksStart"; data: { comicId: number; comicTitle: string; current: number; total: number } } | { event: "CreateDownloadTaskProgress"; data: { comicId: number; current: number } } | { event: "CreateDownloadTasksEnd"; data: { comicId: number } } | { event: "FailedComic"; data: { comicId: number; comicTitle: string } } | { event: "GetComicEnd" }
 export type WeeklyType = { id: string; title: string }
 
 /** tauri-specta globals **/

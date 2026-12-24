@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use std::{
@@ -9,6 +10,7 @@ use std::{
 // TODO: 用`#![allow(clippy::used_underscore_binding)]`来消除警告
 use eyre::{eyre, WrapErr};
 use indexmap::IndexMap;
+use rayon::prelude::*;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 use tauri_specta::Event;
@@ -16,12 +18,11 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 use tracing::{instrument, Instrument};
-use walkdir::WalkDir;
 
 use crate::config::Config;
 use crate::errors::{CommandError, CommandResult};
 use crate::events::{DownloadAllFavoritesEvent, UpdateDownloadedComicsEvent};
-use crate::extensions::{AppHandleExt, EyreReportToMessage, WalkDirEntryExt};
+use crate::extensions::{AppHandleExt, EyreReportToMessage};
 use crate::responses::{GetUserProfileRespData, GetWeeklyInfoRespData, ToggleFavoriteRespData};
 use crate::types::{
     ChapterInfo, Comic, ComicInFavorite, ComicInSearch, ComicInWeekly, FavoriteSort,
@@ -469,8 +470,14 @@ pub async fn update_downloaded_comics(app: AppHandle) -> CommandResult<()> {
     let config = app.get_config();
     let download_manager = app.get_download_manager();
 
+    // 先发扫描事件：大库冷缓存扫描可能要几分钟，不能让前端无反馈等待
+    let _ = UpdateDownloadedComicsEvent::ScanStart.emit(&app);
     // 从下载目录中获取已下载的漫画
-    let downloaded_comics = get_downloaded_comics(app.clone());
+    let downloaded_comics = get_downloaded_comics_with_progress(app.clone(), &|n| {
+        if n % 20 == 0 || n == 1 {
+            let _ = UpdateDownloadedComicsEvent::ScanProgress { scanned: n }.emit(&app);
+        }
+    });
 
     let total = downloaded_comics.len() as i64;
     let interval_sec = config.read().update_downloaded_comics_interval_sec;
@@ -629,68 +636,83 @@ pub async fn toggle_favorite_comic(
 #[specta::specta]
 #[instrument(level = "error", skip_all)]
 pub fn get_downloaded_comics(app: AppHandle) -> Vec<Comic> {
-    let download_dir = app.get_config().read().download_dir.clone();
-    // 遍历下载目录，获取所有漫画元数据文件的路径和修改时间
-    let mut metadata_path_with_modify_time = Vec::new();
-    for entry in WalkDir::new(&download_dir)
-        .into_iter()
-        .filter_map(Result::ok)
-    {
-        let path = entry.path();
+    get_downloaded_comics_with_progress(app, &|_| {})
+}
 
-        if !entry.is_comic_metadata() {
+/// 同 `get_downloaded_comics`，但每扫到一本回调一次累计本数，
+/// 供更新库存的扫描阶段报进度。
+pub fn get_downloaded_comics_with_progress(
+    app: AppHandle,
+    on_scanned: &(dyn Fn(i64) + Sync),
+) -> Vec<Comic> {
+    let (download_dir, dir_fmt, mode) = {
+        let config = app.get_config();
+        let config = config.read();
+        (
+            config.download_dir.clone(),
+            config.dir_fmt.clone(),
+            config.chinese_normalization,
+        )
+    };
+    // 遍历下载目录，获取所有漫画元数据文件的路径和修改时间。
+    // 剪枝：目录里有「元数据.json」即认定为漫画目录，不再深入章节/图片子目录，
+    // 大库冷缓存时避免递归整个下载树（分类子目录嵌套仍然支持）。
+    let mut metadata_path_with_modify_time = Vec::new();
+    let mut stack: Vec<PathBuf> = vec![download_dir];
+    while let Some(dir) = stack.pop() {
+        let metadata_path = dir.join("元数据.json");
+        if metadata_path.is_file() {
+            let modify_time = match metadata_path
+                .metadata()
+                .and_then(|m| m.modified())
+                .map_err(eyre::Report::from)
+                .wrap_err(format!("获取`{}`的修改时间失败", metadata_path.display()))
+            {
+                Ok(modify_time) => modify_time,
+                Err(err) => {
+                    let err_title = "获取已下载漫画的过程中遇到错误，已跳过";
+                    let message = err.to_message();
+                    tracing::error!(err_title, message);
+                    continue;
+                }
+            };
+            metadata_path_with_modify_time.push((metadata_path, modify_time));
             continue;
         }
 
-        let metadata = match path
-            .metadata()
-            .map_err(eyre::Report::from)
-            .wrap_err(format!("获取`{}`的metadata失败", path.display()))
-        {
-            Ok(metadata) => metadata,
-            Err(err) => {
-                let err_title = "获取已下载漫画的过程中遇到错误，已跳过";
-                let message = err.to_message();
-                tracing::error!(err_title, message);
-                continue;
-            }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
         };
-
-        let modify_time = match metadata
-            .modified()
-            .map_err(eyre::Report::from)
-            .wrap_err(format!("获取`{}`的修改时间失败", path.display()))
-        {
-            Ok(modify_time) => modify_time,
-            Err(err) => {
-                let err_title = "获取已下载漫画的过程中遇到错误，已跳过";
-                let message = err.to_message();
-                tracing::error!(err_title, message);
-                continue;
+        for entry in entries.filter_map(Result::ok) {
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                stack.push(entry.path());
             }
-        };
-
-        metadata_path_with_modify_time.push((path.to_path_buf(), modify_time));
+        }
     }
     // 按照文件修改时间排序，最新的排在最前面
     metadata_path_with_modify_time.sort_by(|(_, a), (_, b)| b.cmp(a));
 
-    let mut downloaded_comics = Vec::new();
-    for (metadata_path, _) in metadata_path_with_modify_time {
-        // 用当前配置的 dir_fmt 渲染章节目录名，便于精确匹配 zip 文件名
-        let config = app.get_config();
-        let config = config.read();
-        let dir_fmt = config.dir_fmt.clone();
-        let mode = config.chinese_normalization;
-        match Comic::from_metadata(&metadata_path, &dir_fmt, mode) {
-            Ok(comic) => downloaded_comics.push(comic),
-            Err(err) => {
-                let err_title = "获取已下载漫画的过程中遇到错误，已跳过";
-                let message = err.to_message();
-                tracing::error!(err_title, message);
+    // 逐本读元数据 + 扫章节目录是纯 IO/解析，大库串行要几分钟，并行处理
+    // （rayon collect 保持排序后的顺序，去重逻辑不变）
+    let scanned = AtomicI64::new(0);
+    let downloaded_comics: Vec<Comic> = metadata_path_with_modify_time
+        .par_iter()
+        .filter_map(|(metadata_path, _)| {
+            // 用当前配置的 dir_fmt 渲染章节目录名，便于精确匹配 zip 文件名
+            match Comic::from_metadata(metadata_path, &dir_fmt, mode) {
+                Ok(comic) => {
+                    on_scanned(scanned.fetch_add(1, Ordering::Relaxed) + 1);
+                    Some(comic)
+                }
+                Err(err) => {
+                    let err_title = "获取已下载漫画的过程中遇到错误，已跳过";
+                    let message = err.to_message();
+                    tracing::error!(err_title, message);
+                    None
+                }
             }
-        }
-    }
+        })
+        .collect();
     // 按照漫画ID分组，以方便去重
     let mut comics_by_id: IndexMap<i64, Vec<Comic>> = IndexMap::new();
     for comic in downloaded_comics {

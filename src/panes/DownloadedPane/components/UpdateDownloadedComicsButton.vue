@@ -110,9 +110,20 @@ function cleanupAll() {
 
 onMounted(async () => {
   await events.updateDownloadedComicsEvent.listen(async ({ payload: updateEvent }) => {
-    if (updateEvent.event === 'GetComicStart') {
+    if (updateEvent.event === 'ScanStart') {
       resetOverview()
-      updateMessage = message.loading('正在获取已下载漫画的最新数据', { duration: 0 })
+      updateMessage = message.loading('扫描本地库存中…', { duration: 0 })
+    } else if (updateEvent.event === 'ScanProgress') {
+      if (updateMessage !== undefined) {
+        updateMessage.content = `扫描本地库存中：已扫 ${updateEvent.data.scanned} 本`
+      }
+    } else if (updateEvent.event === 'GetComicStart') {
+      resetOverview()
+      if (updateMessage !== undefined) {
+        updateMessage.content = '正在获取已下载漫画的最新数据'
+      } else {
+        updateMessage = message.loading('正在获取已下载漫画的最新数据', { duration: 0 })
+      }
     } else if (updateEvent.event === 'GetComicProgress') {
       const { current, total, currentComicTitle } = updateEvent.data
       if (overview.value.totalComics === 0) {
