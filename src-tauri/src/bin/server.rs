@@ -2,14 +2,17 @@
 //!
 //! 启动流程：
 //! 1. 读取 `JM_CONFIG_DIR`（默认 `/config`）作为 data_dir；
-//!    读取 `JM_DOWNLOADS_DIR`（默认 `/downloads`）作为下载根目录；
+//!    `JM_DOWNLOADS_DIR` / `JM_EXPORT_DIR` 可指定下载与导出根目录；
+//!    `JM_WEBUI_DIR` 指定 WebUI 静态目录（默认 `/app/webui`）；
 //! 2. 构造 `HttpAppContext`（包含 Config、JmClient、DownloadManager 等）；
 //! 3. 设置 tracing subscriber，把日志也写到 stdout（docker logs 能看到）；
 //! 4. 设置 axum 路由 + SSE；
-//! 5. 监听 `0.0.0.0:${JM_PORT:-8080}`。
+//! 5. 默认监听 `0.0.0.0:${JM_PORT:-8080}`；设置 `JM_UNIX_SOCKET` 时改为
+//!    Unix socket（fnOS 统一网关），`JM_BASE_PATH` 可设置网关路径前缀。
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 
 use axum::{
     extract::{Path, Request, State},
@@ -42,6 +45,102 @@ use tower_http::services::ServeDir;
 
 type SharedState = Arc<HttpAppContext>;
 
+static WEBUI_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+fn webui_dir() -> PathBuf {
+    WEBUI_DIR
+        .get_or_init(|| {
+            std::env::var_os("JM_WEBUI_DIR")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/app/webui"))
+        })
+        .clone()
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// 应用下载/导出目录环境变量。
+/// 默认仅首次生成 config.json 时生效，已有配置以 WebUI 保存的路径为准；
+/// fnOS 原生版通过 JM_FORCE_CONFIG_DIRS=1 让安装/配置向导成为路径的唯一来源。
+fn apply_config_dirs(config: &mut Config, data_dir: &std::path::Path) -> eyre::Result<()> {
+    if let Some(download_dir) = env_path("JM_DOWNLOADS_DIR") {
+        std::fs::create_dir_all(&download_dir)?;
+        config.download_dir = download_dir;
+    }
+    if let Some(export_dir) = env_path("JM_EXPORT_DIR") {
+        std::fs::create_dir_all(&export_dir)?;
+        config.export_dir = export_dir;
+    } else if env_path("JM_DOWNLOADS_DIR").is_some() {
+        // 原生包只给一个共享目录时，导出目录放在下载目录同级，避免落回应用私有目录。
+        if let Some(parent) = config.download_dir.parent() {
+            config.export_dir = parent.join("漫画导出");
+            std::fs::create_dir_all(&config.export_dir)?;
+        }
+    }
+    config.save(data_dir)?;
+    Ok(())
+}
+
+fn normalized_base_path() -> eyre::Result<String> {
+    let raw = std::env::var("JM_BASE_PATH").unwrap_or_default();
+    let base = raw.trim().trim_end_matches('/');
+    if base.is_empty() || base == "/" {
+        return Ok(String::new());
+    }
+    if !base.starts_with('/') || base.contains("..") || base.contains('?') || base.contains('#') {
+        eyre::bail!("JM_BASE_PATH 必须是绝对路径前缀，例如 /app/jmdownloader");
+    }
+    Ok(base.to_string())
+}
+
+#[cfg(unix)]
+async fn serve_unix_socket(app: Router, socket_path: PathBuf) -> eyre::Result<()> {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+    if let Some(parent) = socket_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if socket_path.exists() {
+        let metadata = std::fs::metadata(&socket_path)?;
+        if !metadata.file_type().is_socket() {
+            eyre::bail!(
+                "JM_UNIX_SOCKET 已存在且不是 socket: {}",
+                socket_path.display()
+            );
+        }
+        std::fs::remove_file(&socket_path)?;
+    }
+
+    let listener = tokio::net::UnixListener::bind(&socket_path)?;
+    // fnOS 网关进程与应用专用用户不同，socket 需要允许网关连接。
+    std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o666))?;
+    tracing::info!(
+        "jmcomic-downloader HTTP server listening on unix socket {}",
+        socket_path.display()
+    );
+
+    loop {
+        let (stream, _) = listener.accept().await?;
+        let app = app.clone();
+        tokio::spawn(async move {
+            let service = hyper_util::service::TowerToHyperService::new(app);
+            let io = hyper_util::rt::TokioIo::new(stream);
+            if let Err(err) =
+                hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new())
+                    .serve_connection(io, service)
+                    .await
+            {
+                tracing::debug!(?err, "Unix socket HTTP 连接结束");
+            }
+        });
+    }
+}
+
 #[tokio::main]
 async fn main() -> eyre::Result<()> {
     // tracing 由 logger::init 统一初始化（包括 stdout 输出和 RUST_LOG 过滤），
@@ -49,7 +148,11 @@ async fn main() -> eyre::Result<()> {
 
     // 1. 加载/构造配置 + 路径。
     let paths = HttpAppContext::paths_from_env()?;
-    let config = Config::new(&paths.data_dir)?;
+    let config_existed = paths.data_dir.join("config.json").exists();
+    let mut config = Config::new(&paths.data_dir)?;
+    if !config_existed || std::env::var("JM_FORCE_CONFIG_DIRS").as_deref() == Ok("1") {
+        apply_config_dirs(&mut config, &paths.data_dir)?;
+    }
 
     // 2. 构造 ctx。
     let ctx = HttpAppContext::build(paths, config);
@@ -111,11 +214,34 @@ async fn main() -> eyre::Result<()> {
         .route("/sync-comic-in-weekly", post(sync_comic_in_weekly))
         .route("/logs/list", get(get_logs_list))
         .route("/logs/content", get(get_logs_content))
+        .route("/logs/download", get(download_log_file))
         .route("/task-center", get(get_task_center))
-        .fallback_service(ServeDir::new("/app/webui").fallback(serve_index_html.into_service()))
+        .route("/index.html", get(serve_index_html))
+        .fallback_service(ServeDir::new(webui_dir()).fallback(serve_index_html.into_service()))
         .with_state(shared);
+    let base_path = normalized_base_path()?;
+    let app = if base_path.is_empty() {
+        app
+    } else {
+        let redirect_target = format!("{base_path}/");
+        Router::new()
+            .route(
+                &base_path,
+                get(move || {
+                    let redirect_target = redirect_target.clone();
+                    async move { axum::response::Redirect::permanent(&redirect_target) }
+                }),
+            )
+            // nest 后 /app/<name>/ 的内部 URI 为空、fallback 会 404，显式挂 index。
+            .route(&format!("{base_path}/"), get(serve_index_html))
+            .nest(&base_path, app)
+    };
 
-    // 6. 监听。
+    // 6. 监听。fnOS 原生版走统一网关 Unix socket；Docker 版保持 TCP。
+    #[cfg(unix)]
+    if let Some(socket_path) = env_path("JM_UNIX_SOCKET") {
+        return serve_unix_socket(app, socket_path).await;
+    }
     let port: u16 = std::env::var("JM_PORT")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -455,24 +581,43 @@ async fn download_comic(
     Ok(Json(json!({ "ok": true, "chapter_count": chapter_ids.len() })))
 }
 
+/// 长任务防重入：更新库存 / 一键下载收藏夹同时只跑一轮。
+static BATCH_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn spawn_batch<F, Fut>(state: SharedState, task_name: &'static str, run: F) -> Result<impl IntoResponse, ApiError>
+where
+    F: FnOnce(std::sync::Arc<dyn AppContext>) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = eyre::Result<()>> + Send + 'static,
+{
+    if BATCH_RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Err(to_api_error("已有批量任务在运行", task_name));
+    }
+    // 后台跑、立刻返回：整轮更新要几分钟，同步等会撞飞牛网关超时报 HTTP 504，
+    // 前端误以为失败。进度走 SSE 事件 + 任务中心快照。
+    tokio::spawn(async move {
+        let ctx: std::sync::Arc<dyn AppContext> = state;
+        if let Err(err) = run(ctx).await {
+            tracing::error!(task_name, message = format!("{err:?}"), "批量任务失败");
+        }
+        BATCH_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
+    Ok(Json(json!({ "ok": true, "started": true })))
+}
+
 async fn download_all_favorites(
     State(state): State<SharedState>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let ctx: &dyn AppContext = state.as_ref();
-    batch_ops::download_all_favorites(ctx)
-        .await
-        .map_err(|err| to_api_error("一键下载收藏夹失败", err))?;
-    Ok(Json(json!({ "ok": true })))
+    spawn_batch(state, "一键下载收藏夹", |ctx| async move {
+        batch_ops::download_all_favorites(ctx.as_ref()).await
+    })
 }
 
 async fn update_downloaded_comics(
     State(state): State<SharedState>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let ctx: &dyn AppContext = state.as_ref();
-    batch_ops::update_downloaded_comics(ctx)
-        .await
-        .map_err(|err| to_api_error("更新已下载漫画失败", err))?;
-    Ok(Json(json!({ "ok": true })))
+    spawn_batch(state, "更新库存", |ctx| async move {
+        batch_ops::update_downloaded_comics(ctx.as_ref()).await
+    })
 }
 
 /// 任务中心快照：更新库存状态 + 下载队列，刷新页面后重新拉取即可恢复显示。
@@ -597,7 +742,7 @@ pub fn sync_comic_impl(ctx: &dyn AppContext, mut comic: Comic) -> eyre::Result<C
 /// 任何未命中的路径（包括 `/`、`/config-page` 这种 deep link）都回 index.html，
 /// 让前端用 hash 路由或自己 history API 处理。
 async fn serve_index_html(_req: Request) -> impl IntoResponse {
-    match tokio::fs::read("/app/webui/index.html").await {
+    match tokio::fs::read(webui_dir().join("index.html")).await {
         Ok(html) => (
             StatusCode::OK,
             [("content-type", "text/html; charset=utf-8")],
@@ -610,7 +755,8 @@ async fn serve_index_html(_req: Request) -> impl IntoResponse {
                 StatusCode::NOT_FOUND,
                 [("content-type", "text/plain; charset=utf-8")],
                 format!(
-                    "webui 未找到。请确认镜像里 /app/webui/index.html 存在 ({err})"
+                    "webui 未找到。请确认 {} 存在 ({err})",
+                    webui_dir().join("index.html").display()
                 ),
             )
                 .into_response()
@@ -765,6 +911,22 @@ async fn get_logs_list(
             "modified": modified,
         }));
     }
+    // fnOS 原生版把 stdout 落到配置目录 app.log，也列出来方便导出
+    if let Some(config_dir) = logs_dir.parent() {
+        let app_log = config_dir.join("app.log");
+        if let Ok(meta) = std::fs::metadata(&app_log) {
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs());
+            out.push(json!({
+                "name": "app.log",
+                "size": meta.len(),
+                "modified": modified,
+            }));
+        }
+    }
     out.sort_by(|a, b| {
         let am = a.get("modified").and_then(|v| v.as_u64()).unwrap_or(0);
         let bm = b.get("modified").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -792,7 +954,7 @@ async fn get_logs_content(
     if name.contains('/') || name.contains("..") || !name.ends_with(".log") {
         return Err(to_api_error("非法路径", name.clone()));
     }
-    let path = logs_dir.join(name);
+    let path = resolve_log_path(&logs_dir, name);
     let content = std::fs::read_to_string(&path)
         .map_err(|err| to_api_error("读取日志失败", err))?;
     // tail
@@ -804,4 +966,40 @@ async fn get_logs_content(
         "lines": out.len(),
         "content": out.join("\n"),
     })))
+}
+
+/// 日志文件名 -> 实际路径。app.log 在配置目录（logs_dir 的父目录），
+/// 其余滚动日志在 logs_dir 下。调用前须已校验 name 无路径穿越。
+fn resolve_log_path(logs_dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    if name == "app.log" {
+        if let Some(config_dir) = logs_dir.parent() {
+            return config_dir.join("app.log");
+        }
+    }
+    logs_dir.join(name)
+}
+
+/// GET /logs/download?path=app.log -> 直接下载日志文件到本地
+async fn download_log_file(
+    State(state): State<SharedState>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let ctx = state.as_ref().as_ref();
+    let logs_dir = ctx.paths().logs_dir.clone();
+    let name = params
+        .get("path")
+        .ok_or_else(|| to_api_error("缺少 path 参数", "no path"))?;
+    if name.contains('/') || name.contains("..") || !name.ends_with(".log") {
+        return Err(to_api_error("非法路径", name.clone()));
+    }
+    let path = resolve_log_path(&logs_dir, name);
+    let bytes = std::fs::read(&path).map_err(|err| to_api_error("读取日志失败", err))?;
+    let disposition = format!("attachment; filename=\"{name}\"");
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8".to_string()),
+            (axum::http::header::CONTENT_DISPOSITION, disposition),
+        ],
+        bytes,
+    ))
 }

@@ -1,0 +1,6 @@
+#!/bin/bash
+# 配置向导提交后更新路径；重启应用后 server 会按新路径运行。
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+. "${SCRIPT_DIR}/common.sh"
+persist_wizard_paths && prepare_runtime_dirs

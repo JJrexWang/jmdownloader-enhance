@@ -1,0 +1,134 @@
+#!/bin/bash
+# JMComic Downloader fnOS 原生版启停脚本。
+# start 启动一个轻量看门狗：server 异常退出时自动拉起；stop 同时停看门狗与 server。
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+. "${SCRIPT_DIR}/common.sh"
+
+is_alive() {
+  local pid="$1"
+  [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null
+}
+
+read_pid() {
+  local file="$1"
+  if [ -f "${file}" ]; then
+    head -n 1 "${file}" | tr -d '[:space:]'
+  fi
+}
+
+status_app() {
+  local supervisor_pid child_pid
+  supervisor_pid="$(read_pid "${PID_FILE}")"
+  child_pid="$(read_pid "${CHILD_PID_FILE}")"
+  if is_alive "${supervisor_pid}" && is_alive "${child_pid}" && [ -S "${SOCKET_PATH}" ]; then
+    return 0
+  fi
+  return 1
+}
+
+run_supervisor() {
+  prepare_runtime_dirs || exit 1
+  umask 077
+  export JM_CONFIG_DIR="${PKG_VAR}"
+  export JM_WEBUI_DIR="${APP_DEST}/webui"
+  export JM_UNIX_SOCKET="${SOCKET_PATH}"
+  export JM_BASE_PATH="/app/jmdownloader"
+  export JM_FORCE_CONFIG_DIRS="1"
+  export RUST_LOG="${RUST_LOG:-info}"
+
+  child_pid=""
+  stop_requested=0
+  trap 'stop_requested=1; if [ -n "${child_pid}" ]; then kill -TERM "${child_pid}" 2>/dev/null || true; fi' TERM INT
+
+  while [ "${stop_requested}" -eq 0 ]; do
+    rm -f "${SOCKET_PATH}"
+    log_msg "启动 server：socket=${SOCKET_PATH}，下载目录=${JM_DOWNLOADS_DIR}"
+    "${APP_DEST}/server" >> "${LOG_FILE}" 2>&1 &
+    child_pid="$!"
+    printf '%s\n' "${child_pid}" > "${CHILD_PID_FILE}"
+    wait "${child_pid}"
+    exit_code="$?"
+    rm -f "${CHILD_PID_FILE}" "${SOCKET_PATH}"
+    if [ "${stop_requested}" -ne 0 ]; then
+      break
+    fi
+    log_msg "server 异常退出（code=${exit_code}），2 秒后自动重启。"
+    sleep 2
+  done
+  log_msg "server 已停止。"
+}
+
+start_app() {
+  if status_app; then
+    return 0
+  fi
+  prepare_runtime_dirs || return 1
+
+  # 日志超过 10MB 时轮转一份，避免长期运行无限增长。
+  if [ -f "${LOG_FILE}" ] && [ "$(wc -c < "${LOG_FILE}")" -gt 10485760 ]; then
+    mv "${LOG_FILE}" "${LOG_FILE}.1"
+  fi
+  rm -f "${PID_FILE}" "${CHILD_PID_FILE}" "${SOCKET_PATH}"
+  log_msg "启动 JMComic Downloader。"
+  nohup "$0" __supervisor >> "${LOG_FILE}" 2>&1 &
+  printf '%s\n' "$!" > "${PID_FILE}"
+
+  local count=0
+  while [ "${count}" -lt 20 ]; do
+    if status_app; then
+      log_msg "JMComic Downloader 启动成功。"
+      return 0
+    fi
+    if ! is_alive "$(read_pid "${PID_FILE}")"; then
+      break
+    fi
+    sleep 0.5
+    count=$((count + 1))
+  done
+
+  fail_with_message "JMComic Downloader 启动失败，请查看应用日志 ${LOG_FILE}。常见原因：下载目录无权限、二进制无法运行或共享目录未创建。"
+  stop_app >/dev/null 2>&1 || true
+  return 1
+}
+
+stop_app() {
+  local supervisor_pid child_pid count=0
+  supervisor_pid="$(read_pid "${PID_FILE}")"
+  child_pid="$(read_pid "${CHILD_PID_FILE}")"
+  log_msg "停止 JMComic Downloader。"
+  if is_alive "${supervisor_pid}"; then
+    kill -TERM "${supervisor_pid}" 2>/dev/null || true
+  elif is_alive "${child_pid}"; then
+    kill -TERM "${child_pid}" 2>/dev/null || true
+  fi
+  while { is_alive "${supervisor_pid}" || is_alive "${child_pid}"; } && [ "${count}" -lt 20 ]; do
+    sleep 0.5
+    count=$((count + 1))
+  done
+  if is_alive "${child_pid}"; then
+    kill -KILL "${child_pid}" 2>/dev/null || true
+  fi
+  if is_alive "${supervisor_pid}"; then
+    kill -KILL "${supervisor_pid}" 2>/dev/null || true
+  fi
+  rm -f "${PID_FILE}" "${CHILD_PID_FILE}" "${SOCKET_PATH}"
+  return 0
+}
+
+case "${1:-}" in
+  start) start_app ;;
+  stop) stop_app ;;
+  status)
+    if status_app; then
+      exit 0
+    fi
+    exit 3
+    ;;
+  __supervisor) run_supervisor ;;
+  *)
+    fail_with_message "未知命令：${1:-（空）}"
+    exit 1
+    ;;
+esac

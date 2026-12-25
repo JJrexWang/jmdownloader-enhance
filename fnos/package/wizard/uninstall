@@ -1,0 +1,27 @@
+[
+  {
+    "stepTitle": "卸载选项",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "下载与导出文件始终保留，不会随应用卸载删除。下面只决定是否删除应用私有配置（含登录信息与日志）。"
+      },
+      {
+        "type": "radio",
+        "field": "wizard_delete_config",
+        "label": "应用私有配置",
+        "initValue": "keep",
+        "options": [
+          {
+            "label": "保留配置（重装后继续使用）",
+            "value": "keep"
+          },
+          {
+            "label": "删除配置（下载文件仍保留）",
+            "value": "delete"
+          }
+        ]
+      }
+    ]
+  }
+]

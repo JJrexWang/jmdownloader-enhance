@@ -1,0 +1,6 @@
+#!/bin/bash
+# 安装完成后保存向导路径并准备运行目录。
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+. "${SCRIPT_DIR}/common.sh"
+persist_wizard_paths && prepare_runtime_dirs

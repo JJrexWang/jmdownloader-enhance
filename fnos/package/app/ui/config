@@ -1,0 +1,14 @@
+{
+  ".url": {
+    "jmdownloader.main": {
+      "title": "JMComic Downloader",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/jmdownloader",
+      "gatewaySocket": "app.sock",
+      "url": "/app/jmdownloader/",
+      "allUsers": false
+    }
+  }
+}

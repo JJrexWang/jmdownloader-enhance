@@ -610,7 +610,10 @@ impl JmClient {
 }
 
 pub fn create_api_client(app: &dyn AppContext, jar: &Arc<Jar>) -> ClientWithMiddleware {
-    let builder = reqwest::ClientBuilder::new().cookie_provider(jar.clone());
+    let builder = reqwest::ClientBuilder::new()
+        .cookie_provider(jar.clone())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30));
 
     let proxy_mode = app.config().proxy_mode.clone();
     let builder = match proxy_mode {
@@ -645,7 +648,9 @@ pub fn create_api_client(app: &dyn AppContext, jar: &Arc<Jar>) -> ClientWithMidd
 }
 
 pub fn create_img_client(app: &dyn AppContext) -> ClientWithMiddleware {
-    let builder = reqwest::ClientBuilder::new();
+    let builder = reqwest::ClientBuilder::new()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60));
 
     let proxy_mode = app.config().proxy_mode.clone();
     let builder = match proxy_mode {

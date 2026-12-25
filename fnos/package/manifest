@@ -1,0 +1,16 @@
+appname=jmdownloader
+version=0.18.0-18
+display_name=JMComic Downloader
+desc=JMComic 下载器 fnOS 原生版，通过统一网关打开 WebUI；下载文件保存在应用共享目录。
+source=thirdparty
+platform=x86
+maintainer=JJrex
+maintainer_url=https://github.com/JJrexWang/jmdownloader-enhance
+distributor=JJrex
+os_min_version=1.1.3100
+desktop_uidir=ui
+desktop_applaunchname=jmdownloader.main
+ctl_stop=true
+checkport=false
+disable_authorization_path=false
+changelog=基于 enhance.15 的首个 fnOS 原生版：统一网关入口、应用专用用户运行、共享下载目录。

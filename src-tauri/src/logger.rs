@@ -3,7 +3,7 @@ use std::sync::{Arc, OnceLock};
 
 use eyre::{OptionExt, WrapErr};
 use notify::{RecommendedWatcher, Watcher};
-use tracing::{instrument, Instrument, Subscriber};
+use tracing::{instrument, Subscriber};
 use tracing_appender::{
     non_blocking::WorkerGuard,
     rolling::{RollingFileAppender, Rotation},
@@ -109,7 +109,7 @@ pub fn init(app: Arc<dyn crate::service::AppContext>) -> eyre::Result<()> {
             Ok(())
         })
     });
-    tauri::async_runtime::spawn(file_log_watcher(app));
+    crate::runtime::spawn(file_log_watcher(app));
 
     Ok(())
 }
@@ -170,15 +170,12 @@ async fn file_log_watcher(app: Arc<dyn crate::service::AppContext>) {
     let event_handler_span = tracing::error_span!("file_log_watcher_event_handler");
 
     let event_handler = move |res| {
-        let send_event_task = async {
-            if let Err(err) = sender.send(res).await.map_err(eyre::Report::from) {
-                let err_title = "发送日志文件watcher事件失败";
-                let message = err.to_message();
-                tracing::error!(err_title, message);
-            }
-        };
-
-        tauri::async_runtime::block_on(send_event_task.instrument(event_handler_span.clone()));
+        let _guard = event_handler_span.enter();
+        if let Err(err) = sender.blocking_send(res).map_err(eyre::Report::from) {
+            let err_title = "发送日志文件watcher事件失败";
+            let message = err.to_message();
+            tracing::error!(err_title, message);
+        }
     };
 
     let mut watcher = match RecommendedWatcher::new(event_handler, notify::Config::default())

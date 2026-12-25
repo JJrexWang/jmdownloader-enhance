@@ -13,6 +13,7 @@ use rayon::prelude::*;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
+use futures::stream::{self, StreamExt};
 use tracing::Instrument;
 
 use crate::downloader::download_manager::DownloadManager;
@@ -190,10 +191,27 @@ pub async fn update_downloaded_comics(ctx: &dyn AppContext) -> eyre::Result<()> 
         }
     };
 
-    for (i, downloaded_comic) in downloaded_comics.into_iter().enumerate() {
-        let comic_title = downloaded_comic.name.clone();
-        let comic_id = downloaded_comic.id;
-        let current = (i + 1) as i64;
+    // 5 路并发拉漫画信息：串行时 781 本要二十多分钟，
+    // 且任何一本请求挂起都会卡死整轮。进度按完成数报。
+    let mut results = stream::iter(downloaded_comics.into_iter().map(|downloaded_comic| {
+        let id_to_dir_map = Arc::clone(&id_to_dir_map);
+        async move {
+            let comic_id = downloaded_comic.id;
+            let comic_title = downloaded_comic.name.clone();
+            let result = tokio::time::timeout(
+                Duration::from_secs(45),
+                utils::get_comic_with_map(ctx, comic_id, id_to_dir_map),
+            )
+            .await;
+            (comic_id, comic_title, result)
+        }
+    }))
+    .buffer_unordered(5);
+
+    let mut completed: i64 = 0;
+    while let Some((comic_id, comic_title, result)) = results.next().await {
+        completed += 1;
+        let current = completed;
         let _ = dispatch_event(ctx, UpdateDownloadedComicsEvent::GetComicProgress {
             current,
             total,
@@ -201,16 +219,27 @@ pub async fn update_downloaded_comics(ctx: &dyn AppContext) -> eyre::Result<()> 
         });
         task_center().set_update_progress(current, total, &comic_title);
 
-        let comic = match utils::get_comic_with_map(ctx, comic_id, Arc::clone(&id_to_dir_map)).await {
-            Ok(comic) => comic,
-            Err(err) => {
+        let comic = match result {
+            Ok(Ok(comic)) => comic,
+            Ok(Err(err)) => {
                 let err_title = format!("更新库存过程中，获取漫画`{comic_title}`失败，已跳过");
-                tracing::error!(err_title, message = eyre::Report::from(err).to_message());
+                tracing::error!(err_title, message = err.to_message());
                 let _ = dispatch_event(ctx, UpdateDownloadedComicsEvent::FailedComic {
                     comic_id,
                     comic_title: comic_title.clone(),
                 });
                 task_center().add_update_failed(comic_id, &comic_title, "获取漫画信息失败");
+                sleep(Duration::from_secs(interval_sec)).await;
+                continue;
+            }
+            Err(_) => {
+                let err_title = format!("更新库存过程中，获取漫画`{comic_title}`超时，已跳过");
+                tracing::error!(err_title, message = "45 秒未返回");
+                let _ = dispatch_event(ctx, UpdateDownloadedComicsEvent::FailedComic {
+                    comic_id,
+                    comic_title: comic_title.clone(),
+                });
+                task_center().add_update_failed(comic_id, &comic_title, "获取漫画信息超时");
                 sleep(Duration::from_secs(interval_sec)).await;
                 continue;
             }

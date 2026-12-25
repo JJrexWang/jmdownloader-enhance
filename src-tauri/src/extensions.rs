@@ -1,6 +1,9 @@
+#[cfg(feature = "desktop")]
 use parking_lot::RwLock;
+#[cfg(feature = "desktop")]
 use tauri::{Manager, State};
 
+#[cfg(feature = "desktop")]
 use crate::{
     config::Config, downloader::download_manager::DownloadManager, export::ComicExportLock,
     jm_client::JmClient, utils::DownloadedComicsIndex,
@@ -80,6 +83,7 @@ impl WalkDirEntryExt for walkdir::DirEntry {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub trait AppHandleExt {
     fn get_config(&self) -> State<'_, RwLock<Config>>;
     fn get_jm_client(&self) -> State<'_, JmClient>;
@@ -88,6 +92,7 @@ pub trait AppHandleExt {
     fn get_downloaded_comics_index(&self) -> State<'_, DownloadedComicsIndex>;
 }
 
+#[cfg(feature = "desktop")]
 impl AppHandleExt for tauri::AppHandle {
     fn get_config(&self) -> State<'_, RwLock<Config>> {
         self.state::<RwLock<Config>>()

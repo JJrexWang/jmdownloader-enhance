@@ -5,7 +5,9 @@
 
 // ----------- API 客户端 -----------
 const API = {
-  base: window.location.origin,
+  // fnOS 统一网关下页面位于 /app/<appname>/，接口也必须带同一前缀；
+  // Docker/直连端口下保持 origin 根路径不变。
+  base: window.location.origin + (window.location.pathname.match(/^\/app\/[^/]+/)?.[0] || ''),
   async get(path) {
     const r = await fetch(this.base + path);
     if (!r.ok) throw await toApiError(r);
@@ -706,7 +708,7 @@ $('#progress-toggle').addEventListener('click', () => {
   $('#progress-toggle').textContent = p.classList.contains('collapsed') ? '展开' : '收起';
 });
 function startSSE() {
-  const es = new EventSource('/events');
+  const es = new EventSource(API.base + '/events');
   // 解开 server 的 {event, data} 嵌套
   // Rust 端: #[serde(tag = "event", content = "data")] enum XXXEvent =>
   //   { "event": "TaskCreate", "data": { state, comic, ... } }
@@ -1031,6 +1033,16 @@ logsBtn.addEventListener('click', openLogsModal);
 $('.user-area').insertBefore(logsBtn, $('#login-btn'));
 $('#logs-close').addEventListener('click', () => $('#logs-modal').classList.add('hidden'));
 $('#logs-refresh').addEventListener('click', refreshLogs);
+$('#logs-download').addEventListener('click', () => {
+  const name = $('#logs-file').value;
+  if (!name) { toast('暂无日志可导出', 'warning'); return; }
+  const a = document.createElement('a');
+  a.href = API.base + '/logs/download?path=' + encodeURIComponent(name);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+});
 async function openLogsModal() {
   $('#logs-modal').classList.remove('hidden');
   try {

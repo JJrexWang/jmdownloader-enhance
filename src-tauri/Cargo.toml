@@ -12,20 +12,20 @@ name = "jmcomic_downloader_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2", features = [], optional = true }
 
 [dependencies]
-tauri = { version = "2", features = [] }
-tauri-plugin-opener = { version = "2" }
-tauri-plugin-dialog = { version = "2" }
+tauri = { version = "2", features = [], optional = true }
+tauri-plugin-opener = { version = "2", optional = true }
+tauri-plugin-dialog = { version = "2", optional = true }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 yaserde = { version = "0.12.0", features = ["yaserde_derive"] }
 
-specta = { version = "2.0.0-rc", features = ["serde_json"] }
-tauri-specta = { version = "2.0.0-rc", features = ["derive", "typescript"] }
-specta-typescript = { version = "0.0.7" }
+specta = { version = "2.0.0-rc", features = ["serde_json", "derive"] }
+tauri-specta = { version = "2.0.0-rc", features = ["derive", "typescript"], optional = true }
+specta-typescript = { version = "0.0.7", optional = true }
 
 reqwest = { version = "0.12.15", features = ["json", "cookies"] }
 reqwest-retry = { version = "0.6.1" }
@@ -57,6 +57,8 @@ indexmap = { version = "2.10.0" }
 
 # HTTP server (axum) — for the standalone `server` binary
 axum = { version = "0.7", features = ["macros"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "service"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["trace", "cors", "fs"] }
 async-stream = "0.3"
@@ -71,3 +73,23 @@ panic = "abort"
 [[bin]]
 name = "server"
 path = "src/bin/server.rs"
+
+[features]
+default = ["desktop"]
+# 桌面端：Tauri + 插件 + specta 绑定生成。server-only 构建用 --no-default-features，
+# 这样 fnOS/Docker 的 server 二进制不链接 GTK/WebKit，只依赖系统基础库。
+desktop = [
+    "dep:tauri",
+    "dep:tauri-plugin-opener",
+    "dep:tauri-plugin-dialog",
+    "dep:tauri-specta",
+    "dep:specta-typescript",
+    "dep:tauri-build",
+]
+# fnOS 原生包构建时启用：把 OpenSSL 静态编进 server，避免依赖 NAS 系统 libssl。
+vendored-openssl = ["dep:openssl"]
+
+[dependencies.openssl]
+version = "0.10"
+features = ["vendored"]
+optional = true

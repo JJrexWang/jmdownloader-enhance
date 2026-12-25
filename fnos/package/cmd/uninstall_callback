@@ -1,0 +1,19 @@
+#!/bin/bash
+# 卸载只按向导选择处理应用私有配置；下载与导出文件始终保留。
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+. "${SCRIPT_DIR}/common.sh"
+if [ "${wizard_delete_config:-keep}" = "delete" ]; then
+  case "${PKG_VAR}" in
+    /var/apps/jmdownloader/var|*/@appcenter/jmdownloader/var|*/jmdownloader/var)
+      rm -rf "${PKG_VAR:?}"/* "${PKG_ETC:?}"/*
+      log_msg "已按卸载向导删除应用私有配置；下载与导出文件保留。"
+      ;;
+    *)
+      fail_with_message "应用数据目录异常，已拒绝自动删除：${PKG_VAR}"
+      exit 1
+      ;;
+  esac
+else
+  log_msg "卸载保留应用私有配置与全部下载文件。"
+fi

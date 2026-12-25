@@ -1,0 +1,6 @@
+#!/bin/bash
+# 升级后保留已有路径与配置，只补齐运行目录和权限。
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+. "${SCRIPT_DIR}/common.sh"
+prepare_runtime_dirs

@@ -1,0 +1,23 @@
+[
+  {
+    "stepTitle": "下载目录",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "留空使用应用共享目录 jmdownloader/漫画下载。填写自定义目录前，请先在应用设置的授权目录里添加该目录；保存后重启应用生效。导出文件仍放共享目录 jmdownloader/漫画导出。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_download_dir",
+        "label": "自定义下载目录（可留空）",
+        "initValue": "",
+        "rules": [
+          {
+            "pattern": "^(/[^\\r\\n]*)?$",
+            "message": "请填写以 / 开头的绝对路径，或留空使用共享目录"
+          }
+        ]
+      }
+    ]
+  }
+]

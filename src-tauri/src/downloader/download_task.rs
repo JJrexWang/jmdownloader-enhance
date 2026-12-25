@@ -79,7 +79,7 @@ impl DownloadTask {
             failed_indexes: Arc::new(Mutex::new(Vec::new())),
         });
 
-        tauri::async_runtime::spawn(task.clone().process());
+        crate::runtime::spawn(task.clone().process());
 
         Ok(task)
     }

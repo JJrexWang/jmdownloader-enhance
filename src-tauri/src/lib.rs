@@ -1,19 +1,30 @@
+#[cfg(feature = "desktop")]
 use std::sync::Arc;
 // events 仍在 lib.rs 通过 module 路径导出，但不再 derive tauri_specta::Event
+#[cfg(feature = "desktop")]
 use eyre::WrapErr;
+#[cfg(feature = "desktop")]
 use parking_lot::RwLock;
+#[cfg(feature = "desktop")]
 use tauri::{Manager, Wry};
 
-// TODO: 用prelude来消除警告
+#[cfg(feature = "desktop")]
 use crate::commands::*;
+#[cfg(feature = "desktop")]
 use crate::config::Config;
+#[cfg(feature = "desktop")]
 use crate::downloader::download_manager::DownloadManager;
+#[cfg(feature = "desktop")]
 use crate::errors::install_custom_eyre_handler;
+#[cfg(feature = "desktop")]
 use crate::export::ComicExportLock;
+#[cfg(feature = "desktop")]
 use crate::jm_client::JmClient;
+#[cfg(feature = "desktop")]
 use crate::utils::DownloadedComicsIndex;
 
 mod archive;
+#[cfg(feature = "desktop")]
 mod commands;
 pub mod config;
 pub mod downloader;
@@ -24,6 +35,7 @@ mod extensions;
 pub mod jm_client;
 pub mod logger;
 mod responses;
+pub mod runtime;
 pub mod service;
 #[cfg(test)]
 mod test_ctx;
@@ -32,11 +44,13 @@ pub mod task_center;
 pub mod types;
 pub mod utils;
 
+#[cfg(feature = "desktop")]
 fn generate_context() -> tauri::Context<Wry> {
     tauri::generate_context!()
 }
 
 // TODO: 添加Panic Doc
+#[cfg(feature = "desktop")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_custom_eyre_handler().unwrap();

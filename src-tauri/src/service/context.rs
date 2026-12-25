@@ -1,8 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
+use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
+#[cfg(any(feature = "desktop", test))]
+use parking_lot::RwLock;
 #[cfg(test)]
 use serde::Serialize;
+#[cfg(feature = "desktop")]
 use tauri::Manager;
 
 use crate::{
@@ -27,6 +30,7 @@ pub struct AppPaths {
     pub logs_dir: PathBuf,
 }
 
+#[cfg(feature = "desktop")]
 impl AppPaths {
     /// 桌面端用的构造器：从 tauri 的 `app_data_dir` 派生所有子目录。
     pub fn from_app_handle(app: &tauri::AppHandle) -> eyre::Result<Self> {
@@ -81,6 +85,7 @@ pub trait AppContext: Send + Sync {
 }
 
 /// 桌面端实现：完全保留现有行为，所有方法都是 tauri's Manager 的一层薄包装。
+#[cfg(feature = "desktop")]
 impl AppContext for tauri::AppHandle {
     fn config(&self) -> RwLockReadGuard<'_, Config> {
         // 通过 inner() 显式取 &RwLock<Config>，让 read() 拿到 &self 的生命周期，

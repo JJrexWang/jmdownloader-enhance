@@ -43,7 +43,7 @@ impl DownloadManager {
             download_tasks: RwLock::new(HashMap::new()),
         };
 
-        tauri::async_runtime::spawn(Self::emit_download_speed_loop(
+        crate::runtime::spawn(Self::emit_download_speed_loop(
             manager.app.clone(),
             manager.byte_per_sec.clone(),
         ));
