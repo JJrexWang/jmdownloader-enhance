@@ -332,7 +332,7 @@ async fn save_img(
     result
 }
 
-fn stitch_img(src_img: &mut RgbImage, block_num: u32) -> RgbImage {
+pub fn stitch_img(src_img: &mut RgbImage, block_num: u32) -> RgbImage {
     let (width, height) = src_img.dimensions();
     let mut stitched_img = image::ImageBuffer::new(width, height);
     let remainder_height = height % block_num;
@@ -346,14 +346,39 @@ fn stitch_img(src_img: &mut RgbImage, block_num: u32) -> RgbImage {
             dst_img_y_start += remainder_height;
         }
 
+        let row_bytes = (width * 3) as usize;
+        let src_raw = src_img.as_raw();
+        let dst_raw = stitched_img.as_mut();
         for y in 0..block_height {
-            let src_y = src_img_y_start + y;
-            let dst_y = dst_img_y_start + y;
-            for x in 0..width {
-                stitched_img.put_pixel(x, dst_y, *src_img.get_pixel(x, src_y));
-            }
+            let src_y = (src_img_y_start + y) as usize;
+            let dst_y = (dst_img_y_start + y) as usize;
+            dst_raw[dst_y * row_bytes..(dst_y + 1) * row_bytes]
+                .copy_from_slice(&src_raw[src_y * row_bytes..(src_y + 1) * row_bytes]);
         }
     }
 
     stitched_img
+}
+
+/// 阅读器用：把一张 scramble 过的图解扰并编码为 JPEG 字节。
+/// GIF 原样返回。下载路径不走这里，互不影响。
+pub fn descramble_to_jpeg(
+    src_img_data: Bytes,
+    src_format: ImageFormat,
+    block_num: u32,
+) -> eyre::Result<(Vec<u8>, &'static str)> {
+    if src_format == ImageFormat::Gif {
+        return Ok((src_img_data.to_vec(), "image/gif"));
+    }
+    let mut src_img = image::load_from_memory(&src_img_data)
+        .wrap_err("解码图片失败")?
+        .to_rgb8();
+    let dst_img = if block_num == 0 {
+        src_img
+    } else {
+        stitch_img(&mut src_img, block_num)
+    };
+    let mut out = Vec::new();
+    dst_img.write_to(&mut Cursor::new(&mut out), ImageFormat::Jpeg)?;
+    Ok((out, "image/jpeg"))
 }

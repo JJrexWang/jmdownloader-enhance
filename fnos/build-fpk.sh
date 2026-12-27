@@ -5,12 +5,12 @@
 # 可选环境变量：
 #   FNPACK=/path/to/fnpack   官方 fnpack 路径（默认从 PATH 找）
 #   ZIG=/path/to/zig         用 zig cc 锁定 glibc 2.31，提高 NAS 兼容性
-#   VERSION=0.18.0-19
+#   VERSION=0.18.0-26
 #   SKIP_BUILD=1             复用已有 release 二进制，只重新组包
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-0.18.0-19}"
+VERSION="${VERSION:-0.18.0-26}"
 FNPACK="${FNPACK:-fnpack}"
 DIST_DIR="${ROOT}/dist/fnos"
 STAGE_DIR="${DIST_DIR}/stage"

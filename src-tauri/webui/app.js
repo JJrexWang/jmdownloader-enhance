@@ -49,6 +49,8 @@ const State = {
   fav: { folders: [], active: null, comics: [], page: 1, sort: 'mr', total: 0, count: 0 },
   // 更新库存进度 (跟桌面端 UpdateDownloadedComicsButton.vue 的 overview 对齐)
   // running: 防止用户重复点「调整并下载 / 不调整直接下载」并发跑两轮 update。
+  discover: { sort: 'mr', cat: '', page: 1, loaded: false },
+  reader: { comicId: null, chapterId: null, chapterTitle: '', total: 0 },
   update: { total: 0, done: 0, currentIndex: -1, currentTitle: '',
             chaptersTotal: 0, chaptersDone: 0, failed: [], running: false },
   // 每周必看
@@ -110,6 +112,7 @@ function switchTab(name) {
   if (name === 'downloaded' && State.downloaded.list.length === 0) loadDownloaded();
   if (name === 'favorite' && State.fav.folders.length === 0) loadFavorite();
   if (name === 'weekly' && !State.weekly.info) loadWeekly();
+  if (name === 'discover' && !State.discover.loaded) loadDiscover(1);
   if (name === 'tasks') startTaskCenterPoll();
   else stopTaskCenterPoll();
 }
@@ -257,6 +260,7 @@ function renderDetail() {
       el('span', { class: 'ch-title' }, title),
       el('span', { class: 'ch-status' },
         isDl ? '✓ 已下载' : (ch.download_status || '')),
+      el('button', { class: 'btn xs primary ch-read', 'data-ch-id': chId, 'data-ch-title': title }, '阅读'),
     );
     list.appendChild(li);
   }
@@ -1042,6 +1046,14 @@ $('#logs-download').addEventListener('click', () => {
   a.click();
   a.remove();
 });
+$('#logs-clear').addEventListener('click', async () => {
+  if (!confirm('确定删除全部日志文件吗？此操作不可恢复。')) return;
+  try {
+    const r = await API.post('/logs/clear');
+    toast(`已删除 ${r.cleared} 个日志文件，释放 ${(r.freedBytes/1024).toFixed(1)} KB`, 'success');
+    openLogsModal();
+  } catch (err) { toast('清空日志失败: ' + err.message, 'error'); }
+});
 async function openLogsModal() {
   $('#logs-modal').classList.remove('hidden');
   try {
@@ -1165,3 +1177,115 @@ function renderTaskCenter(data) {
   switchTab('search');
   $('#search-input').focus();
 })();
+
+// ----------- 发现板块 -----------
+$$('.discover-sort').forEach(btn => {
+  btn.addEventListener('click', () => {
+    State.discover.sort = btn.dataset.sort;
+    $$('.discover-sort').forEach(b => b.classList.toggle('primary', b === btn));
+    loadDiscover(1);
+  });
+});
+$$('.discover-cat').forEach(btn => {
+  btn.addEventListener('click', () => {
+    State.discover.cat = btn.dataset.cat;
+    $$('.discover-cat').forEach(b => b.classList.toggle('primary', b === btn));
+    loadDiscover(1);
+  });
+});
+$('#discover-pager').addEventListener('click', e => {
+  const btn = e.target.closest('button[data-page]');
+  if (!btn) return;
+  loadDiscover(btn.dataset.page === 'next' ? State.discover.page + 1 : State.discover.page - 1);
+});
+async function loadDiscover(page) {
+  if (page < 1) return;
+  State.discover.page = page;
+  const host = $('#discover-results');
+  host.innerHTML = '<p class="muted">加载中…</p>';
+  try {
+    const data = await API.get(`/discover?sort=${State.discover.sort}&page=${page}&c=${encodeURIComponent(State.discover.cat)}`);
+    let list = [];
+    if (Array.isArray(data)) list = data;
+    else if (data?.SearchResult?.content) list = data.SearchResult.content;
+    else if (data?.searchResult?.content) list = data.searchResult.content;
+    else if (data?.Comic) list = [data.Comic];
+    else if (data?.comic) list = [data.comic];
+    State.discover.loaded = true;
+    host.innerHTML = '';
+    if (list.length === 0) {
+      host.appendChild(el('p', { class: 'muted' }, '无结果'));
+      $('#discover-pager').classList.add('hidden');
+      return;
+    }
+    for (const c of list) host.appendChild(renderComicCard(c, c.id ?? c.comicId));
+    $('#discover-pager').classList.remove('hidden');
+    $('#discover-page-info').textContent = `第 ${page} 页`;
+  } catch (err) {
+    host.innerHTML = '';
+    host.appendChild(el('p', { class: 'muted' }, '加载失败: ' + err.message + '（点上方按钮重试）'));
+    toast('发现列表加载失败: ' + err.message, 'error');
+  }
+}
+
+// ----------- 在线阅读器 -----------
+document.addEventListener('click', e => {
+  const btn = e.target.closest('.ch-read');
+  if (!btn) return;
+  const comic = State.detail.comic;
+  if (!comic) return;
+  openReader(Number(comic.id), Number(btn.dataset.chId), btn.dataset.chTitle);
+});
+async function openReader(comicId, chapterId, chapterTitle) {
+  State.reader = { comicId, chapterId, chapterTitle, total: 0 };
+  $('#reader').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+  $('#reader-title').textContent = chapterTitle || '';
+  const body = $('#reader-body');
+  body.innerHTML = '<p class="muted reader-loading">加载中…</p>';
+  body.scrollTop = 0;
+  try {
+    const info = await API.get(`/reader/chapter/${chapterId}?comic_id=${comicId}`);
+    State.reader.total = info.total;
+    $('#reader-progress').textContent =
+      `共 ${info.total} 页 · ${info.source === 'local' ? '本地' : '在线'}`;
+    body.innerHTML = '';
+    for (let i = 0; i < info.total; i++) {
+      const img = el('img', {
+        class: 'reader-page', loading: 'lazy', alt: `第 ${i + 1} 页`,
+        src: `${API.base}/reader/image/${chapterId}/${i}?comic_id=${comicId}`,
+      });
+      img.addEventListener('error', () => { img.alt = `第 ${i + 1} 页加载失败`; });
+      body.appendChild(img);
+    }
+    // 阅读进度记忆
+    try { localStorage.setItem('reader-last', JSON.stringify({ comicId, chapterId })); } catch {}
+  } catch (err) {
+    body.innerHTML = '';
+    toast('打开阅读器失败: ' + err.message, 'error');
+  }
+}
+function closeReader() {
+  $('#reader').classList.add('hidden');
+  document.body.style.overflow = '';
+  $('#reader-body').innerHTML = '';
+}
+function readerStep(delta) {
+  const chapters = State.detail.chapters;
+  const idx = chapters.findIndex(ch =>
+    Number(ch.chapter_id ?? ch.chapterId ?? ch.id) === State.reader.chapterId);
+  const next = chapters[idx + delta];
+  if (!next) { toast(delta > 0 ? '已经是最后一话' : '已经是第一话', 'warning'); return; }
+  openReader(State.reader.comicId,
+    Number(next.chapter_id ?? next.chapterId ?? next.id),
+    next.chapter_title ?? next.chapterTitle ?? next.title ?? '');
+}
+$('#reader-close').addEventListener('click', closeReader);
+$('#reader-prev').addEventListener('click', () => readerStep(-1));
+$('#reader-next').addEventListener('click', () => readerStep(1));
+$('#reader-prev2').addEventListener('click', () => readerStep(-1));
+$('#reader-next2').addEventListener('click', () => readerStep(1));
+document.addEventListener('keydown', e => {
+  if ($('#reader').classList.contains('hidden')) return;
+  if (e.key === 'Escape') closeReader();
+});

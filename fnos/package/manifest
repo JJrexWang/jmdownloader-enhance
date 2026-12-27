@@ -1,5 +1,5 @@
 appname=jmdownloader
-version=0.18.0-19
+version=0.18.0-26
 display_name=JMComic Downloader
 desc=JMComic 下载器 fnOS 原生版，通过统一网关打开 WebUI；下载文件保存在应用共享目录。
 source=thirdparty

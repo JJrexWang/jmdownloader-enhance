@@ -46,6 +46,7 @@ enum ApiPath {
     GetFavoriteFolder,
     GetWeeklyInfo,
     GetWeekly,
+    CategoriesFilter,
 }
 impl ApiPath {
     fn as_str(&self) -> &'static str {
@@ -61,6 +62,7 @@ impl ApiPath {
             ApiPath::GetFavoriteFolder => "/favorite",
             ApiPath::GetWeeklyInfo => "/week",
             ApiPath::GetWeekly => "/week/filter",
+            ApiPath::CategoriesFilter => "/categories/filter",
         }
     }
 }
@@ -312,6 +314,39 @@ impl JmClient {
         Err(eyre!(
             "将解密后的数据解析为SearchRespData或RedirectRespData失败: {data}"
         ))
+    }
+
+    /// 发现板块：分类筛选接口按排序拉全站列表（空关键词搜索返回空，不能用）。
+    #[instrument(level = "error", skip_all)]
+    pub async fn discover(&self, page: i64, sort: SearchSort, category: &str) -> eyre::Result<SearchResp> {
+        let mut query = json!({
+            "page": page,
+            "o": sort.as_str(),
+        });
+        if !category.is_empty() {
+            query["c"] = json!(category);
+        }
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        let http_resp = self.jm_get(ApiPath::CategoriesFilter, Some(query), ts).await?;
+        let status = http_resp.status();
+        let body = http_resp.text().await?;
+        if status != reqwest::StatusCode::OK {
+            return Err(eyre!("获取发现列表失败，预料之外的状态码({status}): {body}"));
+        }
+        let jm_resp = serde_json::from_str::<JmResp>(&body)
+            .wrap_err(format!("将body解析为JmResp失败: {body}"))?;
+        if jm_resp.code != 200 {
+            return Err(eyre!("获取发现列表失败，预料之外的code: {jm_resp:?}"));
+        }
+        let data = jm_resp
+            .data
+            .as_str()
+            .ok_or_eyre(format!("获取发现列表失败，data字段不是字符串: {jm_resp:?}"))?;
+        let data = decrypt_data(ts, data)?;
+        let search_resp_data = serde_json::from_str::<SearchRespData>(&data).wrap_err(format!(
+            "将解密后的数据解析为SearchRespData失败: {data}"
+        ))?;
+        Ok(SearchResp::SearchRespData(search_resp_data))
     }
 
     #[instrument(level = "error", skip_all, fields(aid = aid))]

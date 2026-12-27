@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>JMComic Downloader · WebUI</title>
-  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./style.css?v=26" />
 </head>
 <body>
   <!-- 顶部 nav -->
@@ -15,6 +15,7 @@
       <span class="tag">WebUI</span>
     </div>
     <nav class="tabs" id="tabs">
+      <button data-tab="discover" class="tab">发现</button>
       <button data-tab="search" class="tab active">搜索</button>
       <button data-tab="favorite" class="tab">收藏夹</button>
       <button data-tab="weekly" class="tab">每周必看</button>
@@ -36,6 +37,30 @@
   <main class="main">
     <!-- 左侧: 列表 (search/favorite/weekly/downloaded) -->
     <section id="pane-list" class="pane-list">
+      <!-- discover: 最新/热门/最多喜欢 -->
+      <div data-pane="discover" class="pane">
+        <div class="toolbar" id="discover-cats">
+          <button class="btn discover-cat primary" data-cat="">全部</button>
+          <button class="btn discover-cat" data-cat="doujin">同人</button>
+          <button class="btn discover-cat" data-cat="single">单本</button>
+          <button class="btn discover-cat" data-cat="short">短篇</button>
+          <button class="btn discover-cat" data-cat="another">其他类</button>
+          <button class="btn discover-cat" data-cat="hanman">韩漫</button>
+          <button class="btn discover-cat" data-cat="meiman">English Manga</button>
+        </div>
+        <div class="toolbar">
+          <button class="btn discover-sort primary" data-sort="mr">最新上架</button>
+          <button class="btn discover-sort" data-sort="mv">最多观看</button>
+          <button class="btn discover-sort" data-sort="tf">最多喜欢</button>
+        </div>
+        <div id="discover-results" class="card-grid"></div>
+        <div id="discover-pager" class="pager hidden">
+          <button class="btn" data-page="prev">上一页</button>
+          <span id="discover-page-info"></span>
+          <button class="btn" data-page="next">下一页</button>
+        </div>
+      </div>
+
       <!-- search -->
       <div data-pane="search" class="pane active">
         <div class="search-bar">
@@ -191,6 +216,7 @@
         <select id="logs-file"></select>
         <button class="btn ghost" id="logs-refresh">刷新</button>
         <button class="btn ghost" id="logs-download">导出下载</button>
+        <button class="btn ghost" id="logs-clear">一键清空</button>
         <button class="btn xs ghost" id="logs-close">✕</button>
       </header>
       <pre id="logs-content" class="logs-content"></pre>
@@ -229,9 +255,25 @@
     </div>
   </div>
 
+  <!-- 在线阅读器 -->
+  <div class="reader hidden" id="reader">
+    <div class="reader-head">
+      <button class="btn ghost" id="reader-close">← 返回</button>
+      <span id="reader-title" class="reader-title"></span>
+      <span id="reader-progress" class="muted small"></span>
+      <button class="btn ghost" id="reader-prev">上一话</button>
+      <button class="btn ghost" id="reader-next">下一话</button>
+    </div>
+    <div class="reader-body" id="reader-body"></div>
+    <div class="reader-foot">
+      <button class="btn" id="reader-prev2">上一话</button>
+      <button class="btn primary" id="reader-next2">下一话</button>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div id="toast-host"></div>
 
-  <script src="./app.js"></script>
+  <script src="./app.js?v=26"></script>
 </body>
 </html>
