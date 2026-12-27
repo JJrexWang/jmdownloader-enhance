@@ -670,10 +670,9 @@ $('#login-submit').addEventListener('click', async () => {
     toast(`欢迎, ${username}`, 'success');
   } catch (err) { $('#login-error').textContent = err.message; }
 });
-$('#logout-btn').addEventListener('click', () => {
-  // server 没有 logout endpoint, 把 config 里的 username/password 清空
-  // 这里简单地刷新页面
-  if (!confirm('注销会清空当前页面的登录态,确认?')) return;
+$('#logout-btn').addEventListener('click', async () => {
+  if (!confirm('注销会清除已保存的账号,下次打开需重新登录,确认?')) return;
+  try { await API.post('/logout'); } catch { /* 服务端清理失败也先清本地显示 */ }
   State.user = null;
   renderUser();
 });

@@ -81,6 +81,12 @@ impl Config {
         let config_path = data_dir.join("config.json");
         let config_string = serde_json::to_string_pretty(self)?;
         std::fs::write(&config_path, config_string)?;
+        // config.json 里有 JM 账号密码，限制为属主可读写
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&config_path, std::fs::Permissions::from_mode(0o600));
+        }
         Ok(())
     }
 

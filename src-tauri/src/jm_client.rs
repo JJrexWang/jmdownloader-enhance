@@ -69,7 +69,7 @@ impl ApiPath {
 pub struct JmClient {
     app: Arc<dyn AppContext>,
     api_client: Arc<RwLock<ClientWithMiddleware>>,
-    api_jar: Arc<Jar>,
+    api_jar: Arc<RwLock<Arc<Jar>>>,
     img_client: Arc<RwLock<ClientWithMiddleware>>,
 }
 
@@ -85,7 +85,7 @@ impl JmClient {
         Self {
             app,
             api_client,
-            api_jar,
+            api_jar: Arc::new(RwLock::new(api_jar)),
             img_client,
         }
     }
@@ -102,8 +102,15 @@ impl JmClient {
         Self::new(Arc::new(TestCtx::default()))
     }
 
+    /// 清空登录 cookie（注销时用），后续请求回到未登录状态。
+    pub fn clear_cookies(&self) {
+        *self.api_jar.write() = Arc::new(Jar::default());
+        self.reload_client();
+    }
+
     pub fn reload_client(&self) {
-        let api_client = create_api_client(self.app.as_ref(), &self.api_jar);
+        let jar = self.api_jar.read().clone();
+        let api_client = create_api_client(self.app.as_ref(), &jar);
         *self.api_client.write() = api_client;
         let img_client = create_img_client(self.app.as_ref());
         *self.img_client.write() = img_client;

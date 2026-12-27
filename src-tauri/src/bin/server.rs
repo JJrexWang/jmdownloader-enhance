@@ -174,8 +174,14 @@ async fn main() -> eyre::Result<()> {
             if let Err(err) = ctx.auto_login().await {
                 tracing::warn!(?err, "自动登录失败，将以未登录状态继续运行");
             }
+        } else if !ctx.config().username.is_empty() && !ctx.config().password.is_empty() {
+            // 上次登录保存的账号，重启/升级后自动恢复登录态
+            tracing::info!("检测到已保存账号，启动时尝试自动登录");
+            if let Err(err) = ctx.auto_login().await {
+                tracing::warn!(?err, "自动登录失败，将以未登录状态继续运行");
+            }
         } else {
-            tracing::info!("未设置 JM_USERNAME，跳过自动登录");
+            tracing::info!("未设置 JM_USERNAME 且无已保存账号，跳过自动登录");
         }
     }
 
@@ -186,6 +192,7 @@ async fn main() -> eyre::Result<()> {
         .route("/events", get(sse_events))
         .route("/config", get(get_config).post(save_config))
         .route("/login", post(login))
+        .route("/logout", post(logout))
         .route("/user-profile", get(get_user_profile))
         .route("/search", post(search))
         .route("/comic/:id", get(get_comic))
@@ -314,7 +321,11 @@ async fn sse_events(
 }
 
 async fn get_config(State(state): State<SharedState>) -> impl IntoResponse {
-    Json(state.config().clone())
+    let mut cfg = state.config().clone();
+    if !cfg.password.is_empty() {
+        cfg.password = "********".to_string();
+    }
+    Json(cfg)
 }
 
 #[derive(Deserialize)]
@@ -341,9 +352,17 @@ async fn save_config(
         file_logger_changed = current.enable_file_logger != enable_file_logger;
     }
 
+    let mut new_config = body.config;
+    if new_config.password == "********" {
+        // 前端拿到的是掩码，保存配置时不能把真密码覆盖掉
+        new_config.password = ctx.config().password.clone();
+        if new_config.username.is_empty() {
+            new_config.username = ctx.config().username.clone();
+        }
+    }
     {
         let mut config_state = ctx.config_mut();
-        *config_state = body.config;
+        *config_state = new_config;
         config_state
             .save(ctx.paths().data_dir.as_path())
             .map_err(|err| to_api_error("保存配置失败", err))?;
@@ -382,7 +401,29 @@ async fn login(
         .login(&body.username, &body.password)
         .await
         .map_err(|err| to_api_error("登录失败", err))?;
+    // 保存账号到 config.json，应用重启/升级后自动登录，不用每次重输
+    {
+        let mut cfg = ctx.config_mut();
+        cfg.username = body.username.clone();
+        cfg.password = body.password.clone();
+        if let Err(err) = cfg.save(ctx.paths().data_dir.as_path()) {
+            tracing::warn!(?err, "保存登录账号到配置失败");
+        }
+    }
     Ok(Json(profile))
+}
+
+async fn logout(State(state): State<SharedState>) -> Result<impl IntoResponse, ApiError> {
+    let ctx = state.as_ref().as_ref();
+    {
+        let mut cfg = ctx.config_mut();
+        cfg.username.clear();
+        cfg.password.clear();
+        cfg.save(ctx.paths().data_dir.as_path())
+            .map_err(|err| to_api_error("保存配置失败", err))?;
+    }
+    ctx.jm_client().clear_cookies();
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn get_user_profile(State(state): State<SharedState>) -> Result<impl IntoResponse, ApiError> {
