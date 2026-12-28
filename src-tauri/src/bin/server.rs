@@ -1108,111 +1108,6 @@ async fn discover(
     Ok(Json(result))
 }
 
-/// 章节图片清单缓存：chapter_id -> [(url, block_num)]，避免每页重复拉清单。
-static READER_CACHE: std::sync::Mutex<Option<std::collections::HashMap<i64, Vec<(String, u32)>>>> =
-    std::sync::Mutex::new(None);
-
-async fn reader_pages(
-    ctx: &dyn AppContext,
-    chapter_id: i64,
-) -> Result<Vec<(String, u32)>, ApiError> {
-    if let Ok(guard) = READER_CACHE.lock() {
-        if let Some(map) = guard.as_ref() {
-            if let Some(pages) = map.get(&chapter_id) {
-                return Ok(pages.clone());
-            }
-        }
-    }
-    let jm = ctx.jm_client();
-    let (scramble_id, chapter) = tokio::try_join!(
-        jm.get_scramble_id(chapter_id),
-        jm.get_chapter(chapter_id)
-    )
-    .map_err(|err| to_api_error("获取章节图片失败", err))?;
-    let pages: Vec<(String, u32)> = chapter
-        .images
-        .into_iter()
-        .filter_map(|filename| {
-            let path = std::path::Path::new(&filename);
-            let ext = path.extension()?.to_str()?.to_lowercase();
-            let url = format!(
-                "https://{}/media/photos/{chapter_id}/{filename}",
-                jmcomic_downloader_lib::jm_client::IMAGE_DOMAIN
-            );
-            if ext == "gif" {
-                return Some((url, 0));
-            }
-            if ext != "webp" {
-                return None;
-            }
-            let stem = path.file_stem()?.to_str()?;
-            let block_num = jmcomic_downloader_lib::downloader::download_img_task::calculate_block_num(
-                scramble_id, chapter_id, stem,
-            );
-            Some((url, block_num))
-        })
-        .collect();
-    if let Ok(mut guard) = READER_CACHE.lock() {
-        let map = guard.get_or_insert_with(std::collections::HashMap::new);
-        if map.len() > 64 {
-            map.clear();
-        }
-        map.insert(chapter_id, pages.clone());
-    }
-    Ok(pages)
-}
-
-/// 本地已下载章节的图片文件（按文件名排序），没有返回空。
-fn local_chapter_images(ctx: &dyn AppContext, comic_id: i64, chapter_id: i64) -> Vec<PathBuf> {
-    let Ok(map) = ctx.downloaded_comics_index().get_or_build(ctx) else {
-        return Vec::new();
-    };
-    let Some(comic_dir) = map.get(&comic_id) else {
-        return Vec::new();
-    };
-    let Ok(entries) = std::fs::read_dir(comic_dir) else {
-        return Vec::new();
-    };
-    for entry in entries.filter_map(Result::ok) {
-        let dir = entry.path();
-        if !dir.is_dir() {
-            continue;
-        }
-        // 章节元数据里核对 chapter_id，避免读错章
-        let meta_path = dir.join("章节元数据.json");
-        let Ok(meta) = std::fs::read_to_string(&meta_path) else {
-            continue;
-        };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&meta) else {
-            continue;
-        };
-        let id = value
-            .get("chapter_id")
-            .or_else(|| value.get("chapterId"))
-            .or_else(|| value.get("id"))
-            .and_then(|v| v.as_i64());
-        if id != Some(chapter_id) {
-            continue;
-        }
-        let mut images: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .map(|rd| {
-                rd.filter_map(Result::ok)
-                    .map(|e| e.path())
-                    .filter(|p| {
-                        p.extension()
-                            .and_then(|e| e.to_str())
-                            .map(|e| matches!(e.to_lowercase().as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif"))
-                            .unwrap_or(false)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        images.sort();
-        return images;
-    }
-    Vec::new()
-}
-
 /// GET /reader/chapter/:chapter_id?comic_id=123 -> { total, source }
 async fn reader_chapter(
     State(state): State<SharedState>,
@@ -1220,14 +1115,14 @@ async fn reader_chapter(
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<impl IntoResponse, ApiError> {
     let ctx = state.as_ref().as_ref();
-    if let Some(comic_id) = params.get("comic_id").and_then(|v| v.parse::<i64>().ok()) {
-        let local = local_chapter_images(ctx, comic_id, chapter_id);
-        if !local.is_empty() {
-            return Ok(Json(json!({ "total": local.len(), "source": "local" })));
-        }
-    }
-    let pages = reader_pages(ctx, chapter_id).await?;
-    Ok(Json(json!({ "total": pages.len(), "source": "online" })))
+    let comic_id = params
+        .get("comic_id")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
+    let info = jmcomic_downloader_lib::reader::chapter_info(ctx, comic_id, chapter_id)
+        .await
+        .map_err(|err| to_api_error("获取章节图片失败", err))?;
+    Ok(Json(json!({ "total": info.total, "source": info.source })))
 }
 
 /// GET /reader/image/:chapter_id/:page?comic_id=123 -> 图片字节（已解扰）
@@ -1237,43 +1132,14 @@ async fn reader_image(
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<impl IntoResponse, ApiError> {
     let ctx = state.as_ref().as_ref();
-    if let Some(comic_id) = params.get("comic_id").and_then(|v| v.parse::<i64>().ok()) {
-        let local = local_chapter_images(ctx, comic_id, chapter_id);
-        if let Some(path) = local.get(page) {
-            let bytes = std::fs::read(path).map_err(|err| to_api_error("读取本地图片失败", err))?;
-            let content_type = match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
-                "png" => "image/png",
-                "webp" => "image/webp",
-                "gif" => "image/gif",
-                _ => "image/jpeg",
-            };
-            return Ok((
-                [
-                    (axum::http::header::CONTENT_TYPE, content_type.to_string()),
-                    (axum::http::header::CACHE_CONTROL, "private, max-age=86400".to_string()),
-                ],
-                bytes,
-            ));
-        }
-    }
-    let pages = reader_pages(ctx, chapter_id).await?;
-    let (url, block_num) = pages
-        .get(page)
-        .ok_or_else(|| to_api_error("页码超出范围", page.to_string()))?
-        .clone();
-    let (data, format) = ctx
-        .jm_client()
-        .get_img_data_and_format(&url)
-        .await
-        .map_err(|err| to_api_error("下载图片失败", err))?;
-    let (bytes, content_type) = tokio::task::spawn_blocking(move || {
-        jmcomic_downloader_lib::downloader::download_img_task::descramble_to_jpeg(
-            data, format, block_num,
-        )
-    })
-    .await
-    .map_err(|err| to_api_error("图片处理失败", err.to_string()))?
-    .map_err(|err| to_api_error("图片处理失败", err))?;
+    let comic_id = params
+        .get("comic_id")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
+    let (bytes, content_type) =
+        jmcomic_downloader_lib::reader::page_image(ctx, comic_id, chapter_id, page)
+            .await
+            .map_err(|err| to_api_error("获取图片失败", err))?;
     Ok((
         [
             (axum::http::header::CONTENT_TYPE, content_type.to_string()),

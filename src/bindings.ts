@@ -35,6 +35,30 @@ async search(keyword: string, page: number, sort: SearchSort) : Promise<Result<S
     else return { status: "error", error: e  as any };
 }
 },
+async discover(page: number, sort: SearchSort, category: string) : Promise<Result<SearchResultVariant, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover", { page, sort, category }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async readerChapterInfo(comicId: number, chapterId: number) : Promise<Result<ReaderChapterInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reader_chapter_info", { comicId, chapterId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async readerImage(comicId: number, chapterId: number, page: number) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reader_image", { comicId, chapterId, page }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getComic(aid: number) : Promise<Result<Comic, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_comic", { aid }) };
@@ -352,6 +376,7 @@ export type LogMetadata = { timestamp: string; level: LogLevel; fields: { [key i
 export type LogSpan = ({ [key in string]: null | boolean | number | string | JsonValue[] | { [key in string]: JsonValue } }) & { name: string }
 export type ProxyMode = "System" | "NoProxy" | "Custom"
 export type RelatedListRespData = { id: string; author: string; name: string; image: string }
+export type ReaderChapterInfo = { total: number; source: string }
 export type SearchResult = { searchQuery: string; total: number; content: ComicInSearch[] }
 export type SearchResultVariant = { SearchResult: SearchResult } | { Comic: Comic }
 export type SearchSort = "Latest" | "View" | "Picture" | "Like"

@@ -35,6 +35,7 @@ mod extensions;
 pub mod jm_client;
 pub mod logger;
 mod responses;
+pub mod reader;
 pub mod runtime;
 pub mod service;
 #[cfg(test)]
@@ -89,6 +90,9 @@ pub fn run() {
             get_synced_comic_in_search,
             get_synced_comic_in_weekly,
             open_log_file,
+            discover,
+            reader_chapter_info,
+            reader_image,
         ]);
         // events 不再走 tauri-specta collect_events，由 AppContext::dispatch 统一管理
         // (桌面端：转发给 tauri::Emitter；HTTP 端：推到 broadcast channel)；

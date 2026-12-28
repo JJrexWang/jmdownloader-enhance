@@ -28,7 +28,7 @@ use crate::types::{
     ChapterInfo, Comic, ComicInFavorite, ComicInSearch, ComicInWeekly, FavoriteSort,
     GetFavoriteResult, GetWeeklyResult, LogMetadata, SearchResultVariant, SearchSort,
 };
-use crate::{export, logger, utils};
+use crate::{export, logger, reader, utils};
 
 #[tauri::command]
 #[specta::specta]
@@ -718,4 +718,68 @@ pub fn open_log_file(path: &str) -> CommandResult<Vec<LogMetadata>> {
     }
 
     Ok(logs)
+}
+
+/// 发现板块：官网分类筛选（空分类=全部），sort 用 Latest/View/Like。
+#[tauri::command]
+#[specta::specta]
+#[instrument(level = "error", skip_all, fields(page = page, sort = ?sort, category = category))]
+pub async fn discover(
+    app: AppHandle,
+    page: i64,
+    sort: SearchSort,
+    category: String,
+) -> CommandResult<SearchResultVariant> {
+    let ctx: &dyn AppContext = &app;
+    // 分类 slug 白名单字符，避免任意参数透传
+    let category = if category.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
+        category.as_str()
+    } else {
+        ""
+    };
+    let resp = ctx
+        .jm_client()
+        .discover(page.max(1), sort, category)
+        .await
+        .map_err(|err| CommandError::from("获取发现列表失败", err))?;
+    let result = SearchResultVariant::from_search_resp(ctx, resp)
+        .map_err(|err| CommandError::from("获取发现列表失败", err))?;
+    Ok(result)
+}
+
+/// 在线阅读器：章节页数与来源（local=已下载本地图，online=在线拉图）。
+#[tauri::command]
+#[specta::specta]
+#[instrument(level = "error", skip_all)]
+pub async fn reader_chapter_info(
+    app: AppHandle,
+    comic_id: i64,
+    chapter_id: i64,
+) -> CommandResult<reader::ReaderChapterInfo> {
+    let ctx: &dyn AppContext = &app;
+    reader::chapter_info(ctx, comic_id, chapter_id)
+        .await
+        .map_err(|err| CommandError::from("获取章节图片失败", err))
+}
+
+/// 在线阅读器：单页图片（已解扰），以 data URL 返回给前端 img。
+#[tauri::command]
+#[specta::specta]
+#[instrument(level = "error", skip_all)]
+pub async fn reader_image(
+    app: AppHandle,
+    comic_id: i64,
+    chapter_id: i64,
+    page: i64,
+) -> CommandResult<String> {
+    use base64::Engine;
+    let ctx: &dyn AppContext = &app;
+    let page = usize::try_from(page).map_err(|_| CommandError::from("页码超出范围", page.to_string()))?;
+    let (bytes, content_type) = reader::page_image(ctx, comic_id, chapter_id, page)
+        .await
+        .map_err(|err| CommandError::from("获取图片失败", err))?;
+    Ok(format!(
+        "data:{content_type};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
 }

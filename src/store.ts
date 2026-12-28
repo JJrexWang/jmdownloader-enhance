@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { CurrentTabName, ProgressData, ProgressesPaneTabName } from './types.ts'
-import { Comic, Config, GetFavoriteResult, GetUserProfileRespData, GetWeeklyResult, SearchResult } from './bindings.ts'
+import { ChapterInfo, Comic, Config, GetFavoriteResult, GetUserProfileRespData, GetWeeklyResult, SearchResult } from './bindings.ts'
 import { ref } from 'vue'
 
 export const useStore = defineStore('store', () => {
@@ -14,6 +14,9 @@ export const useStore = defineStore('store', () => {
   const progressesPaneTabName = ref<ProgressesPaneTabName>('uncompleted')
   const getWeeklyResult = ref<GetWeeklyResult>()
   const downloadedComics = ref<Comic[]>([])
+  const discoverResult = ref<SearchResult>()
+  // 在线阅读器当前打开的章节（undefined=未打开）
+  const reading = ref<{ comicId: number; comicName: string; chapterId: number; chapters: ChapterInfo[] }>()
 
   return {
     config,
@@ -26,5 +29,7 @@ export const useStore = defineStore('store', () => {
     progressesPaneTabName,
     getWeeklyResult,
     downloadedComics,
+    discoverResult,
+    reading,
   }
 })

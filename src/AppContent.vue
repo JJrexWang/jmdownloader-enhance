@@ -13,6 +13,8 @@ import DownloadedPane from './panes/DownloadedPane/DownloadedPane.vue'
 import { useStore } from './store.ts'
 import LogDialog from './dialogs/LogDialog.vue'
 import WeeklyPane from './panes/WeeklyPane.vue'
+import DiscoverPane from './panes/DiscoverPane.vue'
+import ReaderOverlay from './components/ReaderOverlay.vue'
 
 const store = useStore()
 
@@ -61,9 +63,13 @@ onMounted(async () => {
 
 <template>
   <div v-if="store.config !== undefined" class="h-screen flex overflow-hidden">
+    <ReaderOverlay />
     <n-tabs class="h-full w-1/2" v-model:value="store.currentTabName" type="line" size="small" animated>
       <n-tab-pane class="h-full overflow-auto p-0!" name="search" tab="搜索" display-directive="show">
         <SearchPane />
+      </n-tab-pane>
+      <n-tab-pane class="h-full overflow-auto p-0!" name="discover" tab="发现" display-directive="show">
+        <DiscoverPane />
       </n-tab-pane>
       <n-tab-pane class="h-full overflow-auto p-0!" name="favorite" tab="收藏夹" display-directive="show">
         <FavoritePane />
