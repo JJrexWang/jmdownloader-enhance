@@ -774,7 +774,7 @@ pub async fn reader_image(
 ) -> CommandResult<String> {
     use base64::Engine;
     let ctx: &dyn AppContext = &app;
-    let page = usize::try_from(page).map_err(|_| CommandError::from("页码超出范围", page.to_string()))?;
+    let page = usize::try_from(page).map_err(|_| CommandError::from("页码超出范围", eyre!("page={page}")))?;
     let (bytes, content_type) = reader::page_image(ctx, comic_id, chapter_id, page)
         .await
         .map_err(|err| CommandError::from("获取图片失败", err))?;
